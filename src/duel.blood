@@ -147,7 +147,7 @@ pub fn duel_host_create(mut g: Game, mut cmds: web.Cmds<Msg>) {
     g.net_err = ""
     g.ui_dirty = true
     let body = "{\"name\":\"${g.name}\"}"
-    web.Cmds.fetch_req(mut cmds, REQ_DUEL_NEW, "POST", "/api/duel/new", body)
+    web.Cmds.fetch_req(mut cmds, REQ_DUEL_NEW, "POST", "/api/duel/new?v=${GAME_VERSION}", body)
 }
 
 pub fn on_duel_new_reply(mut g: Game, mut cmds: web.Cmds<Msg>, reply: web.FetchReply) {
@@ -222,6 +222,12 @@ fn duel_on_msg(mut g: Game, mut cmds: web.Cmds<Msg>, msg: str) {
     }
     if msg == "gone" {
         g.net_err = "THIS DUEL HAS ENDED"
+        g.net_phase = 6u8
+        g.ui_dirty = true
+        return
+    }
+    if msg == "full" {
+        g.net_err = "THIS DUEL IS FULL"
         g.net_phase = 6u8
         g.ui_dirty = true
         return

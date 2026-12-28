@@ -10,3 +10,7 @@ dist/
 
 # build artifacts
 worker/game.wasm
+
+# caches / OS
+node_modules/
+.DS_Store

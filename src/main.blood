@@ -202,6 +202,7 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
         v.canvas { v =>
             v.id("game")
             v.class("gn-canvas")
+            v.attr("aria-label", "Greatest Ninja game screen")
             v.on_pointer_down(.Confirm)
         }
         v.div { v =>
@@ -244,6 +245,16 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
         } else if g.net_ui == 2u8 {
             duel_guest_box(g, mut v)
         }
+        if menu {
+            v.div { v =>
+                v.class("gn-credit")
+                v.a("https://github.com/sorenjuul") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noopener")
+                    v.text("DEVELOPED BY SOREN JUUL")
+                }
+            }
+        }
     }
 }
 
@@ -260,6 +271,7 @@ pub fn init(mut g: Game, mut cmds: web.Cmds<Msg>) {
     cmds.storage_get(REQ_STORAGE, "gn_best")
     cmds.storage_get(REQ_NAME, "gn_name")
     cmds.fetch_get(REQ_TOP, "/api/top?limit=3")
+    web.Cmds.fetch_req(mut cmds, REQ_PING, "POST", "/api/ping", GAME_VERSION)
     cmds.raf(REQ_RAF)
 }
 
@@ -344,6 +356,9 @@ pub fn notify(mut g: Game, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
         }
         .Storage(id, val) if id == REQ_NAME => {
             g.name = sanitize_name(val)
+        }
+        .FetchOk(id, reply) if reply.status == 429u32 || reply.status == 503u32 => {
+            outage_go(mut cmds)
         }
         .FetchOk(id, reply) if id == REQ_CHALLENGE => {
             on_challenge_reply(mut g, reply)

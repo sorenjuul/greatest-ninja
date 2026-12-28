@@ -1,8 +1,14 @@
+<p align="center"><img src="assets/icon.svg" alt="Greatest Ninja logo" width="128" height="128"></p>
+
 # Greatest Ninja
+
+**Developed by [Soren Juul](https://github.com/sorenjuul)** — [github.com/sorenjuul](https://github.com/sorenjuul) · source: [github.com/sorenjuul/greatest-ninja](https://github.com/sorenjuul/greatest-ninja)
 
 An old-school, one-player 2D ninja fighting game for the browser, in the spirit of *International Karate* (C64) and *Way of the Exploding Fist* (C64/Amiga) — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
 
 Live now on Cloudflare: **https://greatest-ninja.heyworlddk.workers.dev** (Cloudflare Pages / Workers static assets). The custom domain `greatest.ninja` can be attached later — see [Deploy](#deploy).
+
+Branding: `assets/icon.svg` is the Greatest Ninja logo, `assets/social-preview.png` (1280×640) is the GitHub repository social preview image (upload it under Settings → Social preview), and the site serves the same logo as `favicon.svg`/`favicon-32.png`/`apple-touch-icon.png` plus `og-image.png` (1200×630) for link previews.
 
 ## The game
 
@@ -44,12 +50,13 @@ So the better you fight — clean hits, combos, counters, shutouts, sweeps and h
 
 - Open `/duel` (the **DUEL** chip next to TOP 100 on the title screen): type your name, press **CREATE LINK**, and send the URL (`/duel/<16-hex id>`) to your rival.
 - Your rival opens the link, types a name and presses **JOIN DUEL**. Both pages connect a WebSocket to a **Durable Object room** created for that duel id (`idFromName("duel:" + id)`). The room holds the game state (names, match seed, who is present, the `go` signal) and relays the input frames between the two players.
+- **One seat per player**: the room remembers which seats have been taken (`taken.p` / `taken.o`, persisted with the room), and once a seat is taken — or the room is already paired — every later connection to that room is refused with `full` and WebSocket close code 4003. A shared link therefore can never be taken over or joined by a third player, even if one of the two players drops; the refused lobby shows `THIS DUEL IS FULL`.
 - The match is **best of 5 rounds — first to 3 round wins** takes the duel; a round is still first to 6 round points. **There is no score in duel mode** (no score in the HUD, no hit/combo/round/belt bonuses, nothing submitted to the top 100).
 - The fight is a **deterministic simulation with rollback netcode**: both browsers run the same Blood wasm from tick 0 with the room's seed and sample one input byte per 120 Hz tick (held directions/block + press edges for jump/punch/kick). Your own byte is applied to the **very tick you press it — zero input delay**; the rival's input is *predicted* (last confirmed directions/block, attack edges stripped so a punch never repeats). Your input goes on the wire as **change-only events** `ik <tick> <byte>`: one message the moment a direction/block/attack changes (a punch is two changes: press and release), plus a heartbeat every 32 ticks so the rival's confirmation watermark keeps advancing while you idle — roughly 4–12 messages/s per player instead of 30+. Each tick a compact 15-field snapshot of the gameplay state (both fighters, phase timers, round/score counters, hitstop) goes into a 64-tick ring. When the rival's real byte for a tick arrives and differs from what was predicted, the client **restores the snapshot at that tick and re-simulates up to the present** with the real inputs (`duel_rollback`); audio/FX/popups/particles are suppressed while re-simulating so nothing replays twice. If the rival's data falls more than 48 ticks behind, the simulation waits rather than guessing further; 8 s of silence shows `CONNECTION LOST`. The rival's left/right is mirrored (each client controls their own fighter). The host is the black ninja (left), the guest the plum ninja (right); both names are shown in the HUD.
 - **Free-tier cost**: the room is a SQLite Durable Object and uses the **WebSocket Hibernation API** (`state.acceptWebSocket` + `webSocketMessage`/`webSocketClose` handlers, socket role in `serializeAttachment`), so an idle or waiting room holds no duration billing and the object sleeps between messages. Cloudflare counts incoming WebSocket messages at a **20:1 ratio** against the 100k/day Durable Object request allowance (2 million messages/day). With change-only events a two-minute duel costs ~2,000–3,000 messages (~100–150 request-equivalents), so ~500 duels (1,000 players) in a day use well under half the daily allowance; single-player runs use ~3–6 DO requests each (start + top + replay chunks). Each duel writes ~6 storage rows (the 100k/day writes budget: room init + alarm, two hellos, one disconnect, one `done`, then `deleteAll()`); messages over 160 chars are dropped and each socket is capped at 240 messages/s (closed with 4008). Storage work elsewhere is O(1) per request: `/api/start` does not scan pending challenges (a 10-minute alarm sweeps expired ones and reschedules itself only while rows remain), `/api/continue` reuses the challenge held on the replay session instead of re-reading it, and the board list for `/api/top`/`/highscores` is cached in DO instance memory and refreshed on every write. Static asset requests are free and unlimited; the Free plan has no payment attached, so quota exhaustion returns errors rather than charges.
 - When the match ends both sides show the result (`YOU WIN THE DUEL 3–1` / `DUEL LOST 1–3`); Enter returns to the title. Once both players are done the Durable Object wipes its storage and closes the room, so the link stops working (`THIS DUEL HAS ENDED`); abandoned rooms are removed by an alarm after an hour. If the rival leaves or the socket drops, the other side sees `CONNECTION LOST`.
 
-**Duel wire protocol** (WebSocket `/api/duel/ws?id=<id>&role=p|o`, text frames): `hi <name>` → the room answers both players `go <seed>|<pName>|<oName>` once both are present; `ik <tick> <byte>` change-only input events (hex byte; holds until the next event, heartbeat every 32 ticks) are relayed to the rival; the rival strips attack edge bits from carried-over ticks; `done` from each player → the room is wiped and closed; `bye` or a dropped socket → the rival gets `peer-left`; a socket for an unknown or finished room gets `gone` and close code 4004.
+**Duel wire protocol** (WebSocket `/api/duel/ws?id=<id>&role=p|o`, text frames): `hi <name>` → the room answers both players `go <seed>|<pName>|<oName>` once both are present; `ik <tick> <byte>` change-only input events (hex byte; holds until the next event, heartbeat every 32 ticks) are relayed to the rival; the rival strips attack edge bits from carried-over ticks; `done` from each player → the room is wiped and closed; `bye` or a dropped socket → the rival gets `peer-left`; a connection for a seat that is already taken or a room that is already paired gets `full` and close code 4003; a socket for an unknown or finished room gets `gone` and close code 4004.
 
 ### Anti-cheat: server-side replay verification
 
@@ -69,15 +76,45 @@ Because Workers Free allows 10 ms CPU per request, replay is chunked: `POST /api
 
 | Route | Method | Reply |
 | --- | --- | --- |
-| `/api/start` | POST | `ok <cid> <seed>` |
+| `/api/start?v=<ver>` | POST | `ok <cid> <seed>` (also counts a play for that game version) |
 | `/api/submit` | POST `{cid, name, rec}` | `MORE` · `OK <rank> <score>` · `ERR <code>` |
 | `/api/continue` | POST `{cid}` | `MORE` · `RESTART` · `OK …` · `ERR …` |
 | `/api/top?limit=N` | GET | `count <n>`, `cutoff <score>`, then `name|score|rank|cleared` lines |
+| `/api/ping` | POST `<version>` | `ok` — counts a visit for that game version (sent on every page load) |
+| `/stats` | GET | Raw plain-text traffic counters: totals, `reset_in <secs>`, per-version and per-UTC-day breakdown |
 | `/highscores` | GET | HTML leaderboard page (top 100) |
+| `/outage` | GET (static asset) | The out-of-allowance page (see below) with a live countdown to 00:00 UTC; `/outage.html` redirects to it |
 | `/api/reset` | POST + header `x-admin-key` | `ok reset` — clears the board and pending challenges. Only works when the Worker secret `ADMIN_KEY` is set and matches the header; otherwise 404. (`printf '%s' KEY | npx wrangler secret put ADMIN_KEY` / `npx wrangler secret delete ADMIN_KEY`) |
 | `/api/admin/board` | POST + header `x-admin-key` | Owner moderation, same `ADMIN_KEY` gate: body `{ remove: ["NAME"], rename: [{ from: "OLD", to: "NEW" }] }` → `ok <changed>` |
 
 If `/api/start` is unreachable (e.g. serving `dist/` with a plain static server), the game switches to an **OFFLINE** mode: you can still play, but runs are not submitted and no name entry is offered.
+
+### Traffic stats (raw data)
+
+The game client reports its version (`GAME_VERSION` in `src/version.blood` — bump it when releasing) with three tiny events, all counted in the global Durable Object under one `stats` row: a **visit** beacon on every page load (`POST /api/ping`), a **play** when a single-player run starts (`/api/start?v=`), and a **duel** when a duel link is created (`/api/duel/new?v=`). Counters are kept as totals, per game version and per UTC day (last 31 days), and exposed as plain text — no UI — at **`GET /stats`**:
+
+```
+since 2026-12-28T21:40:00.840Z
+visits 3
+plays 2
+duels 1
+reset_in 8400
+versions:
+  1.0.0 visits=2 plays=1 duels=1
+...
+days:
+  2026-12-28 visits=3 plays=2 duels=1
+```
+
+Each event costs one Durable Object request and one row write; the stats row is cached in DO instance memory (reloaded from storage after a wake). Each event also logs a line (`gn visits v=1.0.0 2026-12-28`) visible in `wrangler tail`.
+
+### Out of Cloudflare allowance page
+
+`site/public/outage.html` (copied to `dist/outage.html` and served by Cloudflare's static asset handling at `/outage`, so it is free and unlimited and keeps working even when the Worker cannot run) is the apology page: it explains **why** it is shown (today's free Cloudflare allowance for requests / storage operations has been used up), apologises, and shows a **live countdown to the next 00:00 UTC reset** computed in the browser.
+
+- The Worker serves it (status 503, `Retry-After: <seconds till reset>`) for `/highscores` when a Durable Object call fails, and as plain `ERR quota <seconds>` with status 503 for `/api/*` routes.
+- Durable Object request handlers no longer swallow errors, so allowance/storage failures reach the Worker instead of becoming a bare `ERR server`.
+- The game client redirects the browser to `/outage` (host command `CMD_NAVIGATE = 34` in the patched `vendor/blood-web/js/blood-dom.js`) whenever an API reply has HTTP status **429 or 503** — this also covers Cloudflare rejecting Worker invocations at the edge once the daily Worker request quota is exhausted. Plain network failures still fall back to the offline mode instead of redirecting.
 
 ### Moves
 
@@ -102,7 +139,7 @@ Everything that runs in the browser — the game loop, fighters, AI, hit rules, 
 It runs on **blood-web**, Anomaly's web platform for Blood:
 
 - `pkg/web` (`web.View`, `web.Cmds`, `web.IslandHost`) drives a single lazy-loaded WASM island.
-- `js/blood-dom.js` is the BWOP DOM microkernel that loads the island and pumps host commands. Our vendored copy adds three host commands for WebSocket (`CMD_WS_OPEN/SEND/CLOSE` kinds 31–33; host events 21–23 arrive in Blood as `HostEvent.Unknown`) used by the real-time duel; the site loads this unminified file (`blood-dom.min.js` is untouched upstream output).
+- `js/blood-dom.js` is the BWOP DOM microkernel that loads the island and pumps host commands. Our vendored copy adds four host commands: `CMD_WS_OPEN/SEND/CLOSE` (kinds 31–33; host events 21–23 arrive in Blood as `HostEvent.Unknown`) for the real-time duel, and `CMD_NAVIGATE` (kind 34) for the out-of-allowance redirect. Only this patched file is vendored (the unused unminified audio/canvas duplicates, the unused `blood-dom.min.js` and the upstream vendor test files were removed to keep the repo lean).
 - `js/blood-canvas2d.min.js` applies the game's BWC2 Canvas 2D command buffer (`web.Canvas2d`) every animation frame. The game renders in a fixed 960×540 logical stage letterboxed to any viewport, with all motion driven by a 120 Hz fixed-timestep simulation and rendered on every `requestAnimationFrame` — so it stays smooth on 60 Hz, 120 Hz and 160 Hz displays.
 - `js/blood-audio.min.js` applies the BWAU Web Audio command buffer (`web.AudioBuf`): 15 synthesized sound effects plus a looping chiptune fight track, generated as PCM in Blood. Audio starts on your first keypress/tap: the AudioContext is only created and resumed inside that gesture, so browsers' autoplay policy is satisfied with no console warning.
 - `pkg/web_build` (`web_build.Site`) statically renders `index.html`, content-hashes assets, and emits `_headers`, `sitemap.xml` and `robots.txt`.
@@ -115,8 +152,9 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | --- | --- |
 | `src/main.blood` | WASM exports (`bw_open`, `bw_mount`, `bw_event`, `bw_notify`, `bw_flush`, ...), DOM view with the canvas, touch controls, title TOP 100 link and name-entry box, host-event/fetch routing |
 | `src/game.blood` | Game state machine (Title → Intro → Ready → Fight → RoundEnd → MatchEnd → Defeat/Victory/NameEntry/Result), fixed-timestep loop, scoring, input transcript recording, hit resolution, opponent AI, effects, input handlers, duel mode hooks |
-| `src/net.blood` | Score formatting, name sanitizing, `/api/top` parsing, challenge/top/submit reply handling, title reset, name entry submit flow |
-| `src/duel.blood` | Real-time 1v1 duel: WebSocket host commands, room protocol (`hi`/`go`/`ik`/`peer-left`/`gone`/`done`), change-only input events + heartbeat, input rings, rollback netcode (`DuelSnap` ring, prediction, rollback + re-simulation), duel rules (best of 5, no score), lobby actions |
+| `src/net.blood` | Score formatting, name sanitizing, `/api/top` parsing, challenge/top/submit reply handling, title reset, name entry submit flow, `CMD_NAVIGATE` outage redirect |
+| `src/version.blood` | `GAME_VERSION` reported with visit/play events |
+| `src/duel.blood` | Real-time 1v1 duel: WebSocket host commands, room protocol (`hi`/`go`/`ik`/`peer-left`/`gone`/`full`/`done`), change-only input events + heartbeat, input rings, rollback netcode (`DuelSnap` ring, prediction, rollback + re-simulation), duel rules (best of 5, no score), lobby actions |
 | `src/replay.blood` | Headless replay exports (`gn_replay_begin`, `gn_replay_run`, `gn_replay_byte`, `gn_replay_info`, `gn_replay_end`) used by the Durable Object to verify a run |
 | `src/fighter.blood` | Fighter state machine, move table (startup/active/recovery, reach, height, knockdown), hit evaluation |
 | `src/ladder.blood` | The ten belts, opponents and AI difficulty numbers |
@@ -124,8 +162,9 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | `src/sfx.blood` | PCM synthesis (whooshes, impacts, gong, crowd, jingles, two music loops) and audio command builders |
 | `src/rng.blood` | Deterministic xorshift RNG |
 | `src/*_tests.blood` | Unit and flow tests (`blood test`) |
-| `site/main.blood` | Static site builder (`web_build.Site`) |
-| `site/styles.css`, `site/public/` | Page CSS (including name entry and TOP 100 link), favicon, Press Start 2P font |
+| `site/main.blood` | Static site builder (`web_build.Site`); `site/public/outage.html` is the out-of-allowance page |
+| `site/styles.css`, `site/public/` | Page CSS (including name entry, credit link, sr-only SEO text and 404 page), ninja logo favicon + apple-touch-icon, OG image (`og-image.png`), `outage.html`, Press Start 2P font |
+| `assets/icon.svg`, `assets/social-preview.png` | Repo branding: Greatest Ninja logo and GitHub social preview image |
 | `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `/duel` and `/duel/<id>` (serves the island with `data-bw-state`), `Leaderboard` Durable Object for the top 100 (challenges, wasm replay verification) and the per-duel room (`/api/duel/init`, `/api/duel/ws`: hibernatable WebSocket pair, relay, `go`, `done`, wipe with `deleteAll()`, TTL alarm) |
 | `worker/game.wasm` | Build artifact: copy of `target/greatest-ninja.wasm` imported by the Worker to verify runs |
 

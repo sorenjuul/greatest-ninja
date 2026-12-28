@@ -415,7 +415,7 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
                     start_bout(mut g)
                 } else if !g.connecting {
                     g.connecting = true
-                    web.Cmds.fetch_req(mut cmds, REQ_CHALLENGE, "POST", "/api/start", "")
+                    web.Cmds.fetch_req(mut cmds, REQ_CHALLENGE, "POST", "/api/start?v=${GAME_VERSION}", "")
                 }
             }
         }

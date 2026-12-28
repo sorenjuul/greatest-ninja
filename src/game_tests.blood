@@ -772,3 +772,45 @@ test "the duel waits when the rival's inputs fall behind the prediction window" 
     duel_net_frame(mut g, 8.334, mut cmds)
     assert g.net_tick == NET_FREEZE + 1u64
 }
+
+test "duel lobby explains an ended or full room" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_ui = 2u8
+    g.net_role = 2u8
+    g.net_id = "0123456789abcdef"
+    g.net_phase = 2u8
+    duel_on_msg(mut g, mut cmds, "full")
+    assert g.net_phase == 6u8
+    assert g.net_err == "THIS DUEL IS FULL"
+    assert duel_status(g) == "THIS DUEL IS FULL"
+    let h = Game.new()
+    h.headless = true
+    h.net_ui = 2u8
+    h.net_role = 2u8
+    h.net_id = "0123456789abcdef"
+    h.net_phase = 2u8
+    duel_on_msg(mut h, mut cmds, "gone")
+    assert h.net_phase == 6u8
+    assert duel_status(h) == "THIS DUEL HAS ENDED"
+}
+
+test "the client redirects to the outage page on quota replies" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut g, web.HostEvent.FetchOk(REQ_TOP, web.FetchReply { status: 503u32, body: "ERR quota 42" }), mut cmds)
+    assert cmds.host.len() == 1u64
+    assert cmds.host.view_of()[0u64].kind == CMD_NAVIGATE
+    assert std.Vec.to_str_ascii(cmds.host.view_of()[0u64].payload)? == "/outage"
+    let g2 = Game.new()
+    let cmds2 = web.Cmds.new<Msg>()
+    let _ = notify(mut g2, web.HostEvent.FetchOk(REQ_CHALLENGE, web.FetchReply { status: 429u32, body: "limit" }), mut cmds2)
+    assert cmds2.host.len() == 1u64
+    assert cmds2.host.view_of()[0u64].kind == CMD_NAVIGATE
+    // a normal reply does not navigate
+    let g3 = Game.new()
+    let cmds3 = web.Cmds.new<Msg>()
+    let _ = notify(mut g3, web.HostEvent.FetchOk(REQ_PING, web.FetchReply { status: 200u32, body: "ok" }), mut cmds3)
+    assert cmds3.host.len() == 0u64
+}

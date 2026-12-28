@@ -1337,6 +1337,14 @@ export async function mountWasm(srcOrBytes, root, { state = "", entry = "", resu
         if (ws) { sockets.delete(reqId); try { ws.close(); } catch {} }
         return;
       }
+      case 34: { // CMD_NAVIGATE (payload = url, relative allowed)
+        const u = td.decode(payload);
+        const loc = win?.location || (typeof location !== "undefined" ? location : undefined);
+        if (loc && u) {
+          try { loc.assign(u); } catch { try { loc.href = u; } catch {} }
+        }
+        return;
+      }
       default:
         return;
     }

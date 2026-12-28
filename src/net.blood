@@ -4,6 +4,14 @@ pub const REQ_CHALLENGE: u32 = 5u32
 pub const REQ_TOP: u32 = 6u32
 pub const REQ_SUBMIT: u32 = 7u32
 pub const REQ_NAME: u32 = 8u32
+pub const REQ_PING: u32 = 11u32
+
+pub const CMD_NAVIGATE: u8 = 34u8
+
+/// Navigates the browser to the out-of-Cloudflare-allowance page.
+pub fn outage_go(mut cmds: web.Cmds<Msg>) {
+    web.Cmds.push_host_str(mut cmds, CMD_NAVIGATE, 0u32, "/outage")
+}
 
 /// "1234567" -> "1,234,567"
 pub fn fmt_score(n: u64) -> str {

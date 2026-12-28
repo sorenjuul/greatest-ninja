@@ -17,6 +17,8 @@ const TICK_BATCH = 6000;
 const MAX_SESSIONS = 8;
 const DUEL_ID_RE = /^[0-9a-f]{16}$/;
 const DUEL_TTL_MS = 60 * 60 * 1000;
+const STATS_KEY = "stats";
+const STATS_DAYS = 31;
 
 const BELT_TITLES = [
   "WHITE BELT", "YELLOW BELT", "ORANGE BELT", "GREEN BELT", "BLUE BELT",
@@ -66,6 +68,65 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+function cleanVer(raw) {
+  let out = "";
+  for (const ch of String(raw ?? "").trim()) {
+    if (out.length >= 20) break;
+    if (/^[A-Za-z0-9._-]$/.test(ch)) out += ch;
+  }
+  return out.length ? out : "unknown";
+}
+
+function utcDay(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/// Seconds until the daily Cloudflare allowances reset (00:00 UTC).
+function secondsUntilReset(now) {
+  const d = new Date(now);
+  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0);
+  return Math.max(1, Math.ceil((next - now) / 1000));
+}
+
+async function bumpGlobalStat(env, kind, ver) {
+  try {
+    const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
+    await stub.fetch(
+      new Request("https://leaderboard.internal/api/stat", {
+        method: "POST",
+        body: JSON.stringify({ kind, v: cleanVer(ver) }),
+      }),
+    );
+  } catch {}
+}
+
+/// Serves the static outage page (a free, unlimited asset, served at /outage) with 503 and Retry-After seconds.
+async function outageResponse(env, url, status = 503) {
+  const secs = secondsUntilReset(Date.now());
+  for (const target of ["/outage", "/outage.html"]) {
+    let page;
+    try {
+      page = await env.ASSETS.fetch(new Request(new URL(target, url).toString(), { method: "GET" }));
+    } catch {
+      continue;
+    }
+    if (page.ok) {
+      return new Response(await page.text(), {
+        status,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "retry-after": String(secs),
+        },
+      });
+    }
+  }
+  return new Response("ERR quota " + secs, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": String(secs) },
+  });
+}
+
 async function duelNew(request, env, url) {
   let body;
   try {
@@ -75,13 +136,19 @@ async function duelNew(request, env, url) {
   }
   const id = hex(crypto.getRandomValues(new Uint8Array(8)));
   const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("duel:" + id));
-  const res = await stub.fetch(
-    new Request("https://duel.internal/api/duel/init", {
-      method: "POST",
-      body: JSON.stringify({ id, name: cleanName(body && body.name) }),
-    }),
-  );
+  let res;
+  try {
+    res = await stub.fetch(
+      new Request("https://duel.internal/api/duel/init", {
+        method: "POST",
+        body: JSON.stringify({ id, name: cleanName(body && body.name) }),
+      }),
+    );
+  } catch {
+    return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+  }
   if (res.status !== 200) return text("ERR server", 500);
+  await bumpGlobalStat(env, "duels", url.searchParams.get("v"));
   return text(`ok ${id} ${url.origin}`);
 }
 
@@ -90,7 +157,11 @@ async function duelWsRoute(request, env, url) {
   if (!DUEL_ID_RE.test(id)) return text("ERR badreq", 400);
   if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return text("ERR upgrade", 400);
   const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("duel:" + id));
-  return stub.fetch(request);
+  try {
+    return await stub.fetch(request);
+  } catch {
+    return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+  }
 }
 
 async function duelPage(env, url) {
@@ -104,7 +175,12 @@ async function duelPage(env, url) {
   }
   const page = await env.ASSETS.fetch(new Request(new URL("/index.html", url).toString(), { method: "GET" }));
   if (!page.ok) return page;
-  const html = (await page.text()).replace('data-bw-island="game"', `data-bw-island="game" data-bw-state="${state}"`);
+  let html = (await page.text()).replace('data-bw-island="game"', `data-bw-island="game" data-bw-state="${state}"`);
+  if (state === "duel:new") {
+    html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${url.origin}/duel">`);
+  } else {
+    html = html.replace(/<meta name="robots" content="[^"]*">/, `<meta name="robots" content="noindex">`);
+  }
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
@@ -117,25 +193,51 @@ export default {
       return await duelWsRoute(request, env, url);
     }
     if (path === "/duel" || path === "/duel/" || path.startsWith("/duel/")) return await duelPage(env, url);
-    if (path === "/api/start" || path === "/api/submit" || path === "/api/continue" || path === "/api/top") {
+    if (path === "/api/start" || path === "/api/submit" || path === "/api/continue" || path === "/api/top" || path === "/api/ping") {
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
-      return stub.fetch(request);
+      try {
+        return await stub.fetch(request);
+      } catch {
+        return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+      }
     }
     if (path === "/api/reset" && request.method === "POST") {
       const key = env.ADMIN_KEY;
       if (!key || request.headers.get("x-admin-key") !== key) return text("ERR notfound", 404);
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
-      return stub.fetch(request);
+      try {
+        return await stub.fetch(request);
+      } catch {
+        return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+      }
     }
     if (path === "/api/admin/board" && request.method === "POST") {
       const key = env.ADMIN_KEY;
       if (!key || request.headers.get("x-admin-key") !== key) return text("ERR notfound", 404);
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
-      return stub.fetch(request);
+      try {
+        return await stub.fetch(request);
+      } catch {
+        return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+      }
+    }
+    if (path === "/stats" || path === "/stats/") {
+      const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
+      try {
+        return await stub.fetch(new Request("https://leaderboard.internal/api/stats"));
+      } catch {
+        return text("ERR quota " + secondsUntilReset(Date.now()), 503);
+      }
     }
     if (path === "/highscores" || path === "/highscores/") {
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
-      const res = await stub.fetch(new Request("https://leaderboard.internal/api/top?limit=100"));
+      let res;
+      try {
+        res = await stub.fetch(new Request("https://leaderboard.internal/api/top?limit=100"));
+      } catch {
+        return await outageResponse(env, url, 503);
+      }
+      if (!res.ok) return await outageResponse(env, url, 503);
       return new Response(renderHighscores(await res.text()), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
       });
@@ -165,6 +267,7 @@ export class Leaderboard {
     this._sockets = null;
     this.rl = new Map();
     this.topCache = null;
+    this.statsCache = null;
   }
 
   wasm() {
@@ -178,18 +281,19 @@ export class Leaderboard {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
-    try {
-      if (path === "/api/start" && request.method === "POST") return await this.start();
-      if (path === "/api/top") return await this.top(url);
-      if (path === "/api/submit" && request.method === "POST") return await this.submit(request);
-      if (path === "/api/continue" && request.method === "POST") return await this.continueSession(request);
-      if (path === "/api/reset" && request.method === "POST") return await this.reset();
-      if (path === "/api/admin/board" && request.method === "POST") return await this.adminBoard(request);
-      if (path === "/api/duel/init" && request.method === "POST") return await this.duelInit(request);
-      if (path === "/api/duel/ws") return await this.duelWs(request);
-    } catch (err) {
-      return text("ERR server", 500);
-    }
+    // Errors (including Cloudflare allowance failures) propagate to the Worker, which
+    // answers with the outage page / ERR quota instead of a bare 500.
+    if (path === "/api/start" && request.method === "POST") return await this.start(url);
+    if (path === "/api/top") return await this.top(url);
+    if (path === "/api/ping" && request.method === "POST") return await this.ping(request);
+    if (path === "/api/stat" && request.method === "POST") return await this.statEvent(request);
+    if (path === "/api/stats") return await this.stats();
+    if (path === "/api/submit" && request.method === "POST") return await this.submit(request);
+    if (path === "/api/continue" && request.method === "POST") return await this.continueSession(request);
+    if (path === "/api/reset" && request.method === "POST") return await this.reset();
+    if (path === "/api/admin/board" && request.method === "POST") return await this.adminBoard(request);
+    if (path === "/api/duel/init" && request.method === "POST") return await this.duelInit(request);
+    if (path === "/api/duel/ws") return await this.duelWs(request);
     return text("ERR notfound", 404);
   }
 
@@ -217,6 +321,7 @@ export class Leaderboard {
     const names = stored.names || {};
     const hello = stored.hello || {};
     const done = stored.done || {};
+    const taken = stored.taken || {};
     return {
       id: stored.id,
       hostName: stored.hostName || "",
@@ -226,6 +331,7 @@ export class Leaderboard {
       names: { p: names.p || stored.hostName || "", o: names.o || "" },
       hello: { p: !!hello.p, o: !!hello.o },
       done: { p: !!done.p, o: !!done.o },
+      taken: { p: !!taken.p, o: !!taken.o },
       paired: !!stored.paired,
       closed: false,
     };
@@ -241,6 +347,7 @@ export class Leaderboard {
       names: { p: room.names.p, o: room.names.o },
       hello: { p: room.hello.p, o: room.hello.o },
       done: { p: room.done.p, o: room.done.o },
+      taken: { p: room.taken.p, o: room.taken.o },
       paired: !!room.paired,
     });
   }
@@ -335,9 +442,6 @@ export class Leaderboard {
     const server = pair[1];
     const room = await this.duelRoom();
     this.state.acceptWebSocket(server);
-    try {
-      server.serializeAttachment({ role });
-    } catch {}
     if (!room || room.closed) {
       try {
         server.send("gone");
@@ -345,14 +449,21 @@ export class Leaderboard {
       } catch {}
       return new Response(null, { status: 101, webSocket: client });
     }
+    // One seat per role: once a player has joined a seat (or the room is already paired)
+    // every later connection is refused, so a shared link can never be hijacked by a third player.
+    // The attachment is set only after the check, so a refused socket never looks like a seat.
     const socks = this.duelSockets();
-    const prev = socks[role];
-    socks[role] = server;
-    if (prev && prev !== server) {
+    if (room.paired || room.taken[role] || socks[role]) {
       try {
-        prev.close(4001, "replaced");
+        server.send("full");
+        server.close(4003, "duel full");
       } catch {}
+      return new Response(null, { status: 101, webSocket: client });
     }
+    try {
+      server.serializeAttachment({ role });
+    } catch {}
+    socks[role] = server;
     // A first connect needs no write: the stored room already holds the reset flags.
     const dirty = room.hello[role] || room.done[role] || room.paired;
     room.hello[role] = false;
@@ -386,6 +497,7 @@ export class Leaderboard {
     if (msg.startsWith("hi ")) {
       room.names[role] = cleanName(msg.slice(3));
       room.hello[role] = true;
+      room.taken[role] = true;
       // The second hello saves once, together with the paired flag, inside duelMaybeGo.
       if (!room.paired && socks.p && socks.o && room.hello.p && room.hello.o) await this.duelMaybeGo(room);
       else await this.duelSave(room);
@@ -449,8 +561,9 @@ export class Leaderboard {
     if (left > 0) await this.storage.setAlarm(now + PRUNE_EVERY_MS);
   }
 
-  async start() {
+  async start(url) {
     const now = Date.now();
+    const ver = cleanVer(url ? url.searchParams.get("v") : "");
     const rand = crypto.getRandomValues(new Uint8Array(16));
     const cid = hex(rand.subarray(0, 8));
     let lo = (rand[8] | (rand[9] << 8) | (rand[10] << 16) | (rand[11] << 24)) >>> 0;
@@ -460,6 +573,7 @@ export class Leaderboard {
     await this.storage.put("ch:" + cid, { lo, hi, at: now });
     const alarm = await this.storage.getAlarm();
     if (alarm === null) await this.storage.setAlarm(now + PRUNE_EVERY_MS);
+    await this.bumpStat("plays", ver);
     return text(`ok ${cid} ${seed.toString()}`);
   }
 
@@ -488,6 +602,78 @@ export class Leaderboard {
     await this.storage.delete("top");
     this.topCache = null;
     return text("ok reset");
+  }
+
+  async readStats() {
+    if (!this.statsCache) {
+      this.statsCache = (await this.storage.get(STATS_KEY)) || {
+        since: Date.now(),
+        visits: 0,
+        plays: 0,
+        duels: 0,
+        versions: {},
+        days: {},
+      };
+    }
+    return this.statsCache;
+  }
+
+  /// Bumps a traffic counter: visits = game page loads, plays = runs started, duels = links created.
+  async bumpStat(kind, ver) {
+    const st = await this.readStats();
+    const now = Date.now();
+    const v = cleanVer(ver);
+    const day = utcDay(now);
+    st[kind] = (st[kind] || 0) + 1;
+    if (!st.versions[v]) st.versions[v] = { visits: 0, plays: 0, duels: 0 };
+    st.versions[v][kind] = (st.versions[v][kind] || 0) + 1;
+    if (!st.days[day]) st.days[day] = { visits: 0, plays: 0, duels: 0 };
+    st.days[day][kind] = (st.days[day][kind] || 0) + 1;
+    const days = Object.keys(st.days).sort();
+    while (days.length > STATS_DAYS) delete st.days[days.shift()];
+    await this.storage.put(STATS_KEY, st);
+    console.log("gn " + kind + " v=" + v + " " + day);
+  }
+
+  async ping(request) {
+    const ver = cleanVer((await request.text()).slice(0, 40));
+    await this.bumpStat("visits", ver);
+    return text("ok");
+  }
+
+  async statEvent(request) {
+    let body;
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      return text("ERR badreq");
+    }
+    if (String(body.kind || "") !== "duels") return text("ERR badreq");
+    await this.bumpStat("duels", body.v);
+    return text("ok");
+  }
+
+  async stats() {
+    const st = await this.readStats();
+    const now = Date.now();
+    const total = (x) => (x.visits || 0) + (x.plays || 0) + (x.duels || 0);
+    let out = "";
+    out += `since ${new Date(st.since).toISOString()}\n`;
+    out += `visits ${st.visits || 0}\n`;
+    out += `plays ${st.plays || 0}\n`;
+    out += `duels ${st.duels || 0}\n`;
+    out += `reset_in ${secondsUntilReset(now)}\n`;
+    out += "versions:\n";
+    for (const v of Object.keys(st.versions).sort((a, b) => total(st.versions[b]) - total(st.versions[a]))) {
+      const x = st.versions[v];
+      out += `  ${v} visits=${x.visits || 0} plays=${x.plays || 0} duels=${x.duels || 0}\n`;
+    }
+    out += "days:\n";
+    for (const d of Object.keys(st.days).sort().reverse()) {
+      const x = st.days[d];
+      out += `  ${d} visits=${x.visits || 0} plays=${x.plays || 0} duels=${x.duels || 0}\n`;
+    }
+    return text(out);
   }
 
   async adminBoard(request) {
@@ -712,10 +898,30 @@ function renderHighscores(payload) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Top 100 - Greatest Ninja</title>
-  <meta name="description" content="The hundred highest scores in Greatest Ninja, verified by server-side replay.">
+  <title>Top 100 high scores - Greatest Ninja</title>
+  <meta name="description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser. Every score was played for real and verified by server-side replay.">
+  <meta name="robots" content="index, follow">
+  <meta name="author" content="Soren Juul">
+  <link rel="canonical" href="https://greatest.ninja/highscores">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#0b0a12">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Greatest Ninja">
+  <meta property="og:title" content="Top 100 high scores - Greatest Ninja">
+  <meta property="og:description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser.">
+  <meta property="og:url" content="https://greatest.ninja/highscores">
+  <meta property="og:image" content="https://greatest.ninja/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Top 100 high scores - Greatest Ninja">
+  <meta name="twitter:description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser.">
+  <meta name="twitter:image" content="https://greatest.ninja/og-image.png">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Greatest Ninja - Top 100 high scores","url":"https://greatest.ninja/highscores","description":"The 100 highest scores in Greatest Ninja, verified by server-side replay.","isPartOf":{"@type":"WebSite","name":"Greatest Ninja","url":"https://greatest.ninja/"},"author":{"@type":"Person","name":"Soren Juul","url":"https://github.com/sorenjuul"}}</script>
   <style>
     @font-face {
       font-family: "Press Start 2P";
@@ -805,6 +1011,8 @@ function renderHighscores(payload) {
       box-shadow: 0 4px 0 #8a5a12;
     }
     .btn--ghost { background: transparent; color: #f4f1e8; border: 2px solid rgba(244, 241, 232, 0.35); box-shadow: none; }
+    .made { max-width: 620px; margin: 18px auto 0; text-align: center; font-size: 12px; line-height: 1.7; color: #8b8272; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     @media (max-width: 560px) {
       td.rank, th.col-rank { display: none; }
       td { font-size: 13px; }
@@ -818,6 +1026,7 @@ function renderHighscores(payload) {
     <p class="sub">${escapeHtml(sub)}</p>
     <div class="board">
       <table>
+        <caption class="sr-only">Top 100 Greatest Ninja high scores</caption>
         <thead>
           <tr>
             <th class="num">#</th>
@@ -831,9 +1040,11 @@ function renderHighscores(payload) {
         </tbody>
       </table>
     </div>
-    <div class="foot">
+    <footer class="foot">
       <a class="btn" href="/">PLAY GREATEST NINJA</a>
-    </div>
+      <a class="btn btn--ghost" href="https://github.com/sorenjuul" target="_blank" rel="noopener">DEVELOPED BY SOREN JUUL</a>
+    </footer>
+    <p class="made">Greatest Ninja is a free old-school ninja fighting game for the browser. Every score on this board was played for real and verified by replaying the run on the server.</p>
   </div>
 </body>
 </html>
