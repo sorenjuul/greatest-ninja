@@ -439,7 +439,7 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
                 g.phase = Phase.Fight
                 g.fight_flash_t = 520.0
                 sfx_play(mut g, SND_GONG, 0.85, 1.0, 0.0)
-                music_start(mut g, SND_MUSIC_FIGHT, MUSIC_VOICE_FIGHT, 0.5)
+                music_start(mut g, music_for_rank(g.rank, g.duel), MUSIC_VOICE_FIGHT, 0.5)
             }
         }
         .Fight => {
@@ -448,8 +448,15 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             } else {
                 let pi = if g.duel { duel_p_intent(g) } else { player_intent(g) }
                 let oi = if g.duel { duel_o_intent(g) } else { ai_step(mut g, dt) }
+                let p_act = g.p.action
+                let p_mv = g.p.mv
+                let p_y = g.p.y
+                let o_act = g.o.action
+                let o_mv = g.o.mv
+                let o_y = g.o.y
                 step_fighter(mut g.p, pi, dt)
                 step_fighter(mut g.o, oi, dt)
+                fight_sfx(mut g, p_act, p_mv, p_y, o_act, o_mv, o_y)
                 separate_fighters(mut g)
                 resolve_hits(mut g)
                 if g.score_p >= ROUND_POINTS || g.score_o >= ROUND_POINTS {
@@ -659,7 +666,7 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
             add_popup(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8)
         }
         spawn_sparks(mut g, contact_x, GROUND_Y - 96.0 - contact_y, 6u32, 1u8)
-        sfx_play(mut g, SND_BLOCK, 0.8, 1.0, 0.0)
+        sfx_block(mut g, contact_x)
         g.shake_t = 90.0
         g.shake_mag = 2.0
         g.hitstop_t = 18.0
@@ -700,7 +707,7 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
             add_popup_score(mut g, contact_x + dir * 12.0, GROUND_Y - 188.0 - contact_y, 5u8, gain, g.combo)
         }
         spawn_sparks(mut g, contact_x, GROUND_Y - 44.0 - contact_y, 14u32, 0u8)
-        sfx_play(mut g, SND_HIT_HEAVY, 0.9, 1.0, 0.0)
+        sfx_knockdown(mut g, contact_x)
         g.hitstop_t = 85.0
         g.shake_t = 260.0
         g.shake_mag = 10.0
@@ -729,16 +736,36 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
             add_popup(mut g, contact_x + dir * 10.0, GROUND_Y - 162.0 - contact_y, pk)
         }
         spawn_sparks(mut g, contact_x, GROUND_Y - 100.0 - contact_y, 9u32, 0u8)
-        if pts >= 2u32 {
-            sfx_play(mut g, SND_HIT_HEAVY, 0.8, 1.0, 0.0)
-        } else {
-            sfx_play(mut g, SND_HIT_LIGHT, 0.9, 1.0, 0.0)
-        }
+        sfx_hit(mut g, pts >= 2u32, contact_x)
         g.shake_t = 180.0
         g.shake_mag = if pts >= 2u32 { 7.0 } else { 4.0 }
         g.hitstop_t = 50.0
     }
-    sfx_play(mut g, SND_SCORE, 0.4, 1.0, 0.0)
+    sfx_score(mut g, g.combo, contact_x)
+}
+
+/// Plays swing, jump and landing sounds from the state changes made by this tick's step_fighter calls.
+fn fight_sfx(mut g: Game, p_act: Action, p_mv: Move, p_y: f32, o_act: Action, o_mv: Move, o_y: f32) {
+    if g.p.action == Action.Attack && (p_act != Action.Attack || p_mv != g.p.mv) {
+        sfx_swing(mut g, g.p.mv, g.p.x)
+    }
+    if g.o.action == Action.Attack && (o_act != Action.Attack || o_mv != g.o.mv) {
+        sfx_swing(mut g, g.o.mv, g.o.x)
+    }
+    if p_act != Action.Jump && g.p.action == Action.Jump {
+        sfx_jump(mut g, g.p.x)
+    }
+    if o_act != Action.Jump && g.o.action == Action.Jump {
+        sfx_jump(mut g, g.o.x)
+    }
+    if p_y > 0.0 && g.p.y <= 0.0 {
+        sfx_land(mut g, g.p.x)
+        spawn_dust(mut g, g.p.x, 4u32)
+    }
+    if o_y > 0.0 && g.o.y <= 0.0 {
+        sfx_land(mut g, g.o.x)
+        spawn_dust(mut g, g.o.x, 4u32)
+    }
 }
 
 fn end_round(mut g: Game) {
@@ -770,7 +797,7 @@ fn end_round(mut g: Game) {
     g.popups.clear()
     music_stop(mut g, 0.2)
     sfx_play(mut g, SND_GONG, 0.9, 1.0, 0.0)
-    sfx_play(mut g, SND_CHEER, 0.55, 1.0, 0.0)
+    sfx_cheer(mut g)
 }
 
 fn step_fx(mut g: Game, dt: f32) {

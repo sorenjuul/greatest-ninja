@@ -141,7 +141,7 @@ It runs on **blood-web**, Anomaly's web platform for Blood:
 - `pkg/web` (`web.View`, `web.Cmds`, `web.IslandHost`) drives a single lazy-loaded WASM island.
 - `js/blood-dom.js` is the BWOP DOM microkernel that loads the island and pumps host commands. Our vendored copy adds four host commands: `CMD_WS_OPEN/SEND/CLOSE` (kinds 31–33; host events 21–23 arrive in Blood as `HostEvent.Unknown`) for the real-time duel, and `CMD_NAVIGATE` (kind 34) for the out-of-allowance redirect. Only this patched file is vendored (the unused unminified audio/canvas duplicates, the unused `blood-dom.min.js` and the upstream vendor test files were removed to keep the repo lean).
 - `js/blood-canvas2d.min.js` applies the game's BWC2 Canvas 2D command buffer (`web.Canvas2d`) every animation frame. The game renders in a fixed 960×540 logical stage letterboxed to any viewport, with all motion driven by a 120 Hz fixed-timestep simulation and rendered on every `requestAnimationFrame` — so it stays smooth on 60 Hz, 120 Hz and 160 Hz displays.
-- `js/blood-audio.min.js` applies the BWAU Web Audio command buffer (`web.AudioBuf`): 15 synthesized sound effects plus a looping chiptune fight track, generated as PCM in Blood. Audio starts on your first keypress/tap: the AudioContext is only created and resumed inside that gesture, so browsers' autoplay policy is satisfied with no console warning.
+- `js/blood-audio.min.js` applies the BWAU Web Audio command buffer (`web.AudioBuf`): 34 synthesized PCM sounds generated in Blood — randomized variant sets (three punch whooshes, three kick whooshes, sweep, three light and three heavy impacts layered with thump, transient snap and resonant ring, knockdown, three blocks, two jumps, two lands, gong, two crowd cheers, win/lose/promote jingles, blip, ready), combo-pitched score chimes, and four looping percussion stage themes keyed to the ladder rank (A–D; duels use theme D). Hits vary gain, pitch (±6–8 %) and stereo pan each time they play. Audio starts on your first keypress/tap: the AudioContext is only created and resumed inside that gesture, so browsers' autoplay policy is satisfied with no console warning.
 - `pkg/web_build` (`web_build.Site`) statically renders `index.html`, content-hashes assets, and emits `_headers`, `sitemap.xml` and `robots.txt`.
 
 The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-web/REVISION`).
@@ -159,7 +159,7 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | `src/fighter.blood` | Fighter state machine, move table (startup/active/recovery, reach, height, knockdown), hit evaluation |
 | `src/ladder.blood` | The ten belts, opponents and AI difficulty numbers |
 | `src/render.blood` | Canvas 2D renderer: ten stages, procedural ninja poses, HUD, popups, particles, all screens |
-| `src/sfx.blood` | PCM synthesis (whooshes, impacts, gong, crowd, jingles, two music loops) and audio command builders |
+| `src/sfx.blood` | PCM synthesis (band-limited whooshes, layered impacts with resonant ring, gong, crowd, jingles, four percussion-driven stage themes), per-play gain/pitch/pan variation and audio command builders |
 | `src/rng.blood` | Deterministic xorshift RNG |
 | `src/*_tests.blood` | Unit and flow tests (`blood test`) |
 | `site/main.blood` | Static site builder (`web_build.Site`); `site/public/outage.html` is the out-of-allowance page |

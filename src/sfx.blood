@@ -15,7 +15,27 @@ pub const SND_LOSE: u32 = 12u32
 pub const SND_PROMOTE: u32 = 13u32
 pub const SND_BLIP: u32 = 14u32
 pub const SND_READY: u32 = 15u32
+
 pub const SND_MUSIC_FIGHT: u32 = 21u32
+pub const SND_MUSIC_FIGHT2: u32 = 22u32
+pub const SND_MUSIC_FIGHT3: u32 = 23u32
+pub const SND_MUSIC_FIGHT4: u32 = 24u32
+
+pub const SND_PUNCH2: u32 = 31u32
+pub const SND_PUNCH3: u32 = 32u32
+pub const SND_KICK2: u32 = 33u32
+pub const SND_KICK3: u32 = 34u32
+pub const SND_HIT_LIGHT2: u32 = 35u32
+pub const SND_HIT_LIGHT3: u32 = 36u32
+pub const SND_HIT_HEAVY2: u32 = 37u32
+pub const SND_HIT_HEAVY3: u32 = 38u32
+pub const SND_BLOCK2: u32 = 39u32
+pub const SND_BLOCK3: u32 = 40u32
+pub const SND_JUMP2: u32 = 41u32
+pub const SND_LAND2: u32 = 42u32
+pub const SND_KNOCKDOWN: u32 = 43u32
+pub const SND_SWEEP: u32 = 44u32
+pub const SND_CHEER2: u32 = 45u32
 
 pub const SND_SR: f32 = 16000.0
 pub const MUSIC_VOICE_FIGHT: u32 = 91u32
@@ -42,18 +62,28 @@ fn clampf(v: f32) -> f32 {
     if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v }
 }
 
+fn soft(v: f32) -> f32 {
+    let a = if v < 0.0 { -v } else { v }
+    v / (1.0 + a * 0.55)
+}
+
 fn sq(ph: f32) -> f32 {
     if ph < 0.5 { 1.0 } else { -1.0 }
+}
+
+fn pulse25(ph: f32) -> f32 {
+    if ph < 0.25 { 1.0 } else { -1.0 }
 }
 
 fn tri(ph: f32) -> f32 {
     if ph < 0.25 { ph * 4.0 } else if ph < 0.75 { 2.0 - ph * 4.0 } else { ph * 4.0 - 4.0 }
 }
 
-fn snd_whoosh(dur_s: f32, f0: f32, f1: f32, gain: f32) -> Vec<f32> {
+/// Smooth air swish: low-passed noise with a sweeping cutoff and a soft bell envelope.
+fn snd_whoosh(dur_s: f32, f0: f32, f1: f32, gain: f32, seed: u64) -> Vec<f32> {
     let n = (dur_s * SND_SR).to_u64()
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
-    let nz = noise_init(0x12345u64)
+    let nz = noise_init(seed)
     let lp: f32 = 0.0
     let nf = n.to_f32()
     for i in 0..n {
@@ -69,28 +99,78 @@ fn snd_whoosh(dur_s: f32, f0: f32, f1: f32, gain: f32) -> Vec<f32> {
     out
 }
 
-fn snd_hit(dur_s: f32, f_start: f32, f_end: f32, thump_gain: f32, noise_gain: f32, noise_decay: f32) -> Vec<f32> {
+/// Band-limited whoosh with an asymmetric envelope peaking at `peak` (0..1).
+fn snd_whoosh_band(dur_s: f32, f0: f32, f1: f32, gain: f32, peak: f32, seed: u64) -> Vec<f32> {
     let n = (dur_s * SND_SR).to_u64()
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
-    let nz = noise_init(0x9e3779b9u64)
-    let ph: f32 = 0.0
-    let lp: f32 = 0.0
+    let nz = noise_init(seed)
+    let fast: f32 = 0.0
+    let slow: f32 = 0.0
     let nf = n.to_f32()
     for i in 0..n {
-        let t = i.to_f32() / SND_SR
         let u = i.to_f32() / nf
-        let f = f_start + (f_end - f_start) * u
-        ph += f / SND_SR
-        let th = std.f32.sin(2.0 * std.f32.PI * ph) * thump_gain * std.f32.exp(0.0 - t * 22.0)
+        let cut = f0 + (f1 - f0) * u
+        let a_hi = 2.0 * std.f32.PI * cut / SND_SR
+        let a_lo = 2.0 * std.f32.PI * (cut * 0.28) / SND_SR
+        let ah = if a_hi > 1.0 { 1.0 } else { a_hi }
+        let al = if a_lo > 1.0 { 1.0 } else { a_lo }
         let nraw = noise_next(mut nz)
-        lp += 0.35 * (nraw - lp)
-        let nzs = lp * noise_gain * std.f32.exp(0.0 - t * noise_decay)
-        out.push(clampf(th + nzs))
+        fast += ah * (nraw - fast)
+        slow += al * (nraw - slow)
+        let band = fast - slow
+        let env = if u < peak { std.f32.pow(u / peak, 1.4) } else { std.f32.pow((1.0 - u) / (1.0 - peak), 1.1) }
+        out.push(clampf(band * env * gain))
     }
     out
 }
 
-fn snd_sweep(dur_s: f32, f0: f32, f1: f32, gain: f32, square: bool) -> Vec<f32> {
+/// Impact: pitch-dropping body thump plus a short high snap and decaying body noise.
+fn snd_hit(dur_s: f32, f0: f32, f1: f32, thump_gain: f32, noise_gain: f32, noise_decay: f32, snap: f32, seed: u64) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(seed)
+    let ph: f32 = 0.0
+    let lp: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let f = f1 + (f0 - f1) * std.f32.exp(0.0 - t * 16.0)
+        ph += f / SND_SR
+        if ph >= 1.0 { ph -= 1.0 }
+        let th = std.f32.sin(2.0 * std.f32.PI * ph) * thump_gain * std.f32.exp(0.0 - t * 20.0)
+        let th2 = std.f32.sin(4.0 * std.f32.PI * ph) * thump_gain * 0.22 * std.f32.exp(0.0 - t * 32.0)
+        let nraw = noise_next(mut nz)
+        lp += 0.35 * (nraw - lp)
+        let crack = (nraw - lp) * snap * std.f32.exp(0.0 - t * 130.0)
+        let body = lp * noise_gain * std.f32.exp(0.0 - t * noise_decay)
+        out.push(clampf(soft((th + th2 + crack + body) * 1.2)))
+    }
+    out
+}
+
+/// Impact with a resonant ring (used for heavy blows and blocks — clanky/boomy accents).
+fn snd_impact_ring(dur_s: f32, f0: f32, f1: f32, thump_gain: f32, noise_gain: f32, noise_decay: f32, snap: f32, ring_f: f32, ring_gain: f32, ring_decay: f32, seed: u64) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(seed)
+    let ph: f32 = 0.0
+    let lp: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let f = f1 + (f0 - f1) * std.f32.exp(0.0 - t * 14.0)
+        ph += f / SND_SR
+        if ph >= 1.0 { ph -= 1.0 }
+        let th = std.f32.sin(2.0 * std.f32.PI * ph) * thump_gain * std.f32.exp(0.0 - t * 18.0)
+        let nraw = noise_next(mut nz)
+        lp += 0.35 * (nraw - lp)
+        let crack = (nraw - lp) * snap * std.f32.exp(0.0 - t * 120.0)
+        let body = lp * noise_gain * std.f32.exp(0.0 - t * noise_decay)
+        let ring = (std.f32.sin(2.0 * std.f32.PI * ring_f * t) + 0.35 * std.f32.sin(2.0 * std.f32.PI * ring_f * 1.51 * t)) * ring_gain * std.f32.exp(0.0 - t * ring_decay)
+        out.push(clampf(soft((th + crack + body + ring) * 1.2)))
+    }
+    out
+}
+
+fn snd_sweep(dur_s: f32, f0: f32, f1: f32, gain: f32) -> Vec<f32> {
     let n = (dur_s * SND_SR).to_u64()
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
     let nf = n.to_f32()
@@ -100,7 +180,7 @@ fn snd_sweep(dur_s: f32, f0: f32, f1: f32, gain: f32, square: bool) -> Vec<f32> 
         let f = f0 + (f1 - f0) * u
         ph += f / SND_SR
         if ph >= 1.0 { ph -= 1.0 }
-        let w = if square { sq(ph) } else { std.f32.sin(2.0 * std.f32.PI * ph) }
+        let w = std.f32.sin(2.0 * std.f32.PI * ph)
         let env = std.f32.pow(std.f32.sin(std.f32.PI * u), 0.6)
         out.push(clampf(w * env * gain))
     }
@@ -133,6 +213,36 @@ fn snd_notes(freqs: [f32], note_s: f32, square: bool, gain: f32, decay: f32) -> 
     out
 }
 
+/// Arpeggio with a second voice an octave below for a fuller fanfare.
+fn snd_notes_octave(freqs: [f32], note_s: f32, square: bool, gain: f32, decay: f32, sub_gain: f32) -> Vec<f32> {
+    let count = freqs.len()
+    let total_s = note_s * count.to_f32()
+    let n = (total_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let ph: f32 = 0.0
+    let ph2: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let idx = (t / note_s).to_u64()
+        let local = t - note_s * idx.to_f32()
+        let s: f32 = 0.0
+        if idx < count {
+            let f = freqs[idx]
+            let att = 0.006
+            let env = if local < att { local / att } else { std.f32.exp(0.0 - (local - att) * decay) * (1.0 - local / note_s * 0.3) }
+            if local > note_s * 0.8 { env *= (note_s - local) / (note_s * 0.2) }
+            ph += f / SND_SR
+            if ph >= 1.0 { ph -= 1.0 }
+            ph2 += f * 0.5 / SND_SR
+            if ph2 >= 1.0 { ph2 -= 1.0 }
+            let w = if square { sq(ph) } else { tri(ph) }
+            s = (w * gain + tri(ph2) * sub_gain) * env
+        }
+        out.push(clampf(s))
+    }
+    out
+}
+
 fn snd_gong(dur_s: f32, gain: f32) -> Vec<f32> {
     let n = (dur_s * SND_SR).to_u64()
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
@@ -140,12 +250,14 @@ fn snd_gong(dur_s: f32, gain: f32) -> Vec<f32> {
     let lp: f32 = 0.0
     for i in 0..n {
         let t = i.to_f32() / SND_SR
-        let e = std.f32.exp(0.0 - t * 2.4)
+        let e = std.f32.exp(0.0 - t * 2.1)
         let s: f32 = 0.0
-        s += std.f32.sin(2.0 * std.f32.PI * 174.6 * t) * 0.5
-        s += std.f32.sin(2.0 * std.f32.PI * 350.4 * t) * 0.25
-        s += std.f32.sin(2.0 * std.f32.PI * 524.0 * t) * 0.14
-        s += std.f32.sin(2.0 * std.f32.PI * 932.0 * t) * 0.07
+        s += std.f32.sin(2.0 * std.f32.PI * 174.6 * t) * 0.46
+        s += std.f32.sin(2.0 * std.f32.PI * 175.4 * t) * 0.22
+        s += std.f32.sin(2.0 * std.f32.PI * 350.4 * t) * 0.22
+        s += std.f32.sin(2.0 * std.f32.PI * 524.0 * t) * 0.12
+        s += std.f32.sin(2.0 * std.f32.PI * 932.0 * t) * 0.06
+        s += std.f32.sin(2.0 * std.f32.PI * 1391.0 * t) * 0.03 * std.f32.exp(0.0 - t * 4.0)
         lp += 0.5 * (noise_next(mut nz) - lp)
         let strike = lp * std.f32.exp(0.0 - t * 35.0) * 0.6
         out.push(clampf((s * e + strike) * gain))
@@ -153,17 +265,18 @@ fn snd_gong(dur_s: f32, gain: f32) -> Vec<f32> {
     out
 }
 
-fn snd_cheer(dur_s: f32, gain: f32) -> Vec<f32> {
+fn snd_cheer(dur_s: f32, gain: f32, seed: u64) -> Vec<f32> {
     let n = (dur_s * SND_SR).to_u64()
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
-    let nz = noise_init(0xc0ffeeu64)
+    let nz = noise_init(seed)
     let lp: f32 = 0.0
     let lp2: f32 = 0.0
     let nf = n.to_f32()
     for i in 0..n {
         let u = i.to_f32() / nf
-        let wob = 0.8 + 0.2 * std.f32.sin(2.0 * std.f32.PI * 3.0 * u)
-        let env = std.f32.pow(std.f32.sin(std.f32.PI * u), 0.9) * wob
+        let wob = 0.8 + 0.2 * std.f32.sin(2.0 * std.f32.PI * 3.0 * u + 0.7)
+        let swell = 0.75 + 0.25 * std.f32.sin(2.0 * std.f32.PI * 7.0 * u)
+        let env = std.f32.pow(std.f32.sin(std.f32.PI * u), 0.9) * wob * swell
         let white = noise_next(mut nz)
         lp += 0.18 * (white - lp)
         lp2 += 0.05 * (white - lp2)
@@ -172,7 +285,9 @@ fn snd_cheer(dur_s: f32, gain: f32) -> Vec<f32> {
     out
 }
 
-fn synth_music(step_ms: f32, bass: [f32], lead: [f32], lead_vol: f32, bass_vol: f32, hat_step: u64) -> Vec<f32> {
+/// Sequenced chiptune loop: square/pulse/triangle lead, triangle bass and synthesized drums.
+/// `drums` is a bitmask per step: 1 = kick, 2 = snare, 4 = hat.
+fn synth_song(step_ms: f32, bass: [f32], lead: [f32], drums: [u8], lead_vol: f32, bass_vol: f32, lead_kind: u8) -> Vec<f32> {
     let steps = lead.len()
     let step_s = step_ms / 1000.0
     let total_s = step_s * steps.to_f32()
@@ -180,7 +295,10 @@ fn synth_music(step_ms: f32, bass: [f32], lead: [f32], lead_vol: f32, bass_vol: 
     let out: Vec<f32> = Vec.with_capacity<f32>(n)
     let ph_lead: f32 = 0.0
     let ph_bass: f32 = 0.0
+    let ph_kick: f32 = 0.0
+    let hlp: f32 = 0.0
     let ns: u64 = 0x1234567u64
+    let ns2: u64 = 0x9e3779b9u64
     for i in 0..n {
         let t = i.to_f32() / SND_SR
         let pos = t / step_s
@@ -188,12 +306,15 @@ fn synth_music(step_ms: f32, bass: [f32], lead: [f32], lead_vol: f32, bass_vol: 
         let frac = pos - std.f32.floor(pos)
         let fl = lead[si]
         let fb = bass[si % bass.len()]
+        let dm = drums[si % drums.len()]
+        let it = frac * step_s
         let s: f32 = 0.0
         if fl > 0.0 {
             ph_lead += fl / SND_SR
             if ph_lead >= 1.0 { ph_lead -= 1.0 }
-            let env = if frac < 0.02 { frac / 0.02 } else if frac < 0.85 { 1.0 - 0.35 * (frac - 0.02) / 0.83 } else { (1.0 - frac) / 0.15 * 0.65 }
-            s += sq(ph_lead) * env * lead_vol
+            let env = if frac < 0.02 { frac / 0.02 } else if frac < 0.8 { 1.0 - 0.35 * (frac - 0.02) / 0.78 } else { (1.0 - frac) / 0.2 * 0.65 }
+            let w = if lead_kind == 0u8 { sq(ph_lead) } else if lead_kind == 1u8 { pulse25(ph_lead) } else { tri(ph_lead) }
+            s += w * env * lead_vol
         }
         if fb > 0.0 {
             ph_bass += fb / SND_SR
@@ -201,19 +322,33 @@ fn synth_music(step_ms: f32, bass: [f32], lead: [f32], lead_vol: f32, bass_vol: 
             let benv = if frac < 0.03 { frac / 0.03 } else { 1.0 - 0.5 * frac }
             s += tri(ph_bass) * benv * bass_vol
         }
-        if hat_step > 0u64 && si % hat_step == hat_step - 1u64 {
+        if (dm & 1u8) != 0u8 {
+            ph_kick += (52.0 + 95.0 * std.f32.exp(0.0 - it * 28.0)) / SND_SR
+            if ph_kick >= 1.0 { ph_kick -= 1.0 }
+            s += std.f32.sin(2.0 * std.f32.PI * ph_kick) * std.f32.exp(0.0 - it * 30.0) * 0.5
+        }
+        if (dm & 2u8) != 0u8 {
+            ns2 ^= ns2 << 13u64
+            ns2 ^= ns2 >> 7u64
+            ns2 ^= ns2 << 17u64
+            let nv2 = (ns2 >> 40u64).to_f32() / 8388608.0 - 1.0
+            s += nv2 * std.f32.exp(0.0 - it * 34.0) * 0.26
+        }
+        if (dm & 4u8) != 0u8 {
             ns ^= ns << 13u64
             ns ^= ns >> 7u64
             ns ^= ns << 17u64
             let nv = (ns >> 40u64).to_f32() / 8388608.0 - 1.0
-            s += nv * 0.5 * std.f32.exp(0.0 - frac * 36.0) * 0.16
+            hlp += 0.2 * (nv - hlp)
+            s += (nv - hlp) * std.f32.exp(0.0 - it * 95.0) * 0.13
         }
         out.push(clampf(s))
     }
     out
 }
 
-fn music_fight() -> Vec<f32> {
+/// Theme A — the original heroic A-minor fight theme.
+fn song_fight_a() -> Vec<f32> {
     let bass: [f32; 32] = [
         110.0, 164.81, 110.0, 164.81, 110.0, 164.81, 110.0, 164.81,
         98.0, 146.83, 98.0, 146.83, 98.0, 146.83, 98.0, 146.83,
@@ -226,12 +361,176 @@ fn music_fight() -> Vec<f32> {
         440.0, 0.0, 440.0, 523.25, 659.25, 0.0, 587.33, 523.25,
         493.88, 0.0, 440.0, 392.0, 329.63, 0.0, 392.0, 440.0,
     ]
-    synth_music(125.0, bass, lead, 0.24, 0.36, 4u64)
+    let drums: [u8; 32] = [
+        5, 4, 5, 4, 6, 4, 5, 4,
+        5, 4, 5, 4, 6, 4, 5, 4,
+        5, 4, 5, 4, 6, 4, 5, 4,
+        5, 4, 5, 4, 6, 4, 7, 4,
+    ]
+    synth_song(125.0, bass, lead, drums, 0.24, 0.36, 0u8)
+}
+
+/// Theme B — a bouncy D-dorian bamboo-grove groove.
+fn song_fight_b() -> Vec<f32> {
+    let bass: [f32; 48] = [
+        73.42, 73.42, 110.0, 73.42, 73.42, 73.42, 110.0, 98.0,
+        65.41, 65.41, 98.0, 65.41, 65.41, 65.41, 98.0, 110.0,
+        73.42, 73.42, 110.0, 73.42, 87.31, 87.31, 110.0, 87.31,
+        82.41, 82.41, 110.0, 82.41, 73.42, 73.42, 98.0, 110.0,
+        73.42, 73.42, 110.0, 73.42, 73.42, 73.42, 110.0, 98.0,
+        65.41, 65.41, 98.0, 65.41, 87.31, 87.31, 110.0, 73.42,
+    ]
+    let lead: [f32; 48] = [
+        587.33, 0.0, 523.25, 587.33, 0.0, 659.25, 587.33, 523.25,
+        493.88, 0.0, 523.25, 493.88, 440.0, 0.0, 493.88, 523.25,
+        587.33, 0.0, 659.25, 783.99, 0.0, 659.25, 587.33, 523.25,
+        493.88, 0.0, 440.0, 493.88, 523.25, 0.0, 440.0, 392.0,
+        587.33, 0.0, 523.25, 587.33, 0.0, 659.25, 587.33, 783.99,
+        659.25, 0.0, 587.33, 523.25, 493.88, 0.0, 440.0, 523.25,
+    ]
+    let drums: [u8; 48] = [
+        5, 4, 1, 4, 6, 4, 5, 4, 5, 4, 1, 4, 6, 4, 5, 4,
+        5, 4, 1, 4, 6, 4, 5, 4, 5, 4, 1, 4, 6, 4, 5, 4,
+        5, 4, 1, 4, 6, 4, 5, 4, 5, 4, 1, 4, 6, 4, 5, 4,
+    ]
+    synth_song(116.0, bass, lead, drums, 0.22, 0.34, 1u8)
+}
+
+/// Theme C — a sparse, ringing E-minor pentatonic mountain-shrine theme.
+fn song_fight_c() -> Vec<f32> {
+    let bass: [f32; 48] = [
+        82.41, 0.0, 82.41, 0.0, 123.47, 0.0, 82.41, 0.0,
+        98.0, 0.0, 98.0, 0.0, 146.83, 0.0, 98.0, 0.0,
+        110.0, 0.0, 110.0, 0.0, 164.81, 0.0, 110.0, 0.0,
+        73.42, 0.0, 73.42, 0.0, 110.0, 0.0, 82.41, 0.0,
+        82.41, 0.0, 82.41, 0.0, 123.47, 0.0, 82.41, 0.0,
+        98.0, 0.0, 98.0, 0.0, 110.0, 0.0, 82.41, 0.0,
+    ]
+    let lead: [f32; 48] = [
+        659.25, 0.0, 0.0, 783.99, 0.0, 659.25, 0.0, 0.0,
+        587.33, 0.0, 493.88, 0.0, 440.0, 0.0, 0.0, 392.0,
+        659.25, 0.0, 0.0, 880.0, 0.0, 783.99, 0.0, 0.0,
+        659.25, 0.0, 587.33, 0.0, 493.88, 0.0, 440.0, 0.0,
+        329.63, 0.0, 392.0, 0.0, 440.0, 0.0, 493.88, 0.0,
+        587.33, 0.0, 659.25, 0.0, 783.99, 0.0, 987.77, 0.0,
+    ]
+    let drums: [u8; 48] = [
+        5, 0, 0, 4, 0, 0, 4, 0, 5, 0, 4, 0, 0, 0, 4, 0,
+        5, 0, 0, 4, 0, 0, 4, 0, 5, 0, 4, 0, 0, 6, 4, 0,
+        5, 0, 0, 4, 0, 0, 4, 0, 5, 0, 4, 0, 0, 0, 4, 0,
+    ]
+    synth_song(138.0, bass, lead, drums, 0.27, 0.36, 2u8)
+}
+
+/// Theme D — a driving C-harmonic-minor castle-storm theme (also the duel theme).
+fn song_fight_d() -> Vec<f32> {
+    let bass: [f32; 48] = [
+        65.41, 65.41, 98.0, 65.41, 65.41, 65.41, 98.0, 65.41,
+        103.83, 103.83, 155.56, 103.83, 103.83, 103.83, 155.56, 103.83,
+        87.31, 87.31, 130.81, 87.31, 87.31, 87.31, 130.81, 87.31,
+        98.0, 98.0, 146.83, 98.0, 98.0, 98.0, 123.47, 98.0,
+        65.41, 65.41, 98.0, 65.41, 65.41, 65.41, 98.0, 65.41,
+        77.78, 77.78, 116.54, 77.78, 103.83, 103.83, 155.56, 98.0,
+    ]
+    let lead: [f32; 48] = [
+        523.25, 0.0, 622.25, 523.25, 0.0, 783.99, 622.25, 0.0,
+        523.25, 0.0, 622.25, 783.99, 0.0, 830.61, 783.99, 0.0,
+        622.25, 0.0, 523.25, 415.3, 0.0, 415.3, 493.88, 523.25,
+        587.33, 0.0, 523.25, 493.88, 0.0, 493.88, 587.33, 622.25,
+        523.25, 0.0, 622.25, 783.99, 0.0, 1046.5, 783.99, 0.0,
+        622.25, 0.0, 523.25, 622.25, 415.3, 0.0, 493.88, 523.25,
+    ]
+    let drums: [u8; 48] = [
+        5, 4, 5, 4, 6, 4, 5, 4, 5, 4, 5, 4, 6, 4, 5, 4,
+        5, 4, 5, 4, 6, 4, 5, 4, 5, 4, 5, 4, 6, 4, 7, 4,
+        5, 4, 5, 4, 6, 4, 5, 4, 5, 4, 5, 4, 6, 4, 7, 4,
+    ]
+    synth_song(112.0, bass, lead, drums, 0.22, 0.4, 0u8)
+}
+
+/// Picks the fight theme for a belt: 0–2 theme A, 3–4 B, 5–6 C, 7–10 D; duels use theme D.
+pub fn music_for_rank(rank: u64, duel: bool) -> u32 {
+    if duel { return SND_MUSIC_FIGHT4 }
+    if rank <= 2u64 { return SND_MUSIC_FIGHT }
+    if rank <= 4u64 { return SND_MUSIC_FIGHT2 }
+    if rank <= 6u64 { return SND_MUSIC_FIGHT3 }
+    SND_MUSIC_FIGHT4
+}
+
+/// Pan for an on-stage x coordinate: -0.55 (left edge) .. 0.55 (right edge).
+pub fn pan_of(x: f32) -> f32 {
+    let p = (x - STAGE_W * 0.5) / (STAGE_W * 0.5) * 0.55
+    if p > 0.55 { 0.55 } else if p < -0.55 { -0.55 } else { p }
 }
 
 pub fn sfx_play(mut g: Game, id: u32, gain: f32, rate: f32, pan: f32) {
     if g.headless || g.net_resim { return }
     web.AudioBuf.play(mut g.audio, id, id, gain, rate, pan, false, 0.0)
+}
+
+pub fn sfx_swing(mut g: Game, mv: Move, x: f32) {
+    if g.headless || g.net_resim { return }
+    let k = rng_below(mut g.fx_rng, 3u64)
+    let id: u32 = if mv == Move.PunchHigh || mv == Move.PunchLow || mv == Move.FlyPunch {
+        if k == 0u64 { SND_PUNCH } else if k == 1u64 { SND_PUNCH2 } else { SND_PUNCH3 }
+    } else if mv == Move.Sweep {
+        SND_SWEEP
+    } else {
+        if k == 0u64 { SND_KICK } else if k == 1u64 { SND_KICK2 } else { SND_KICK3 }
+    }
+    let base_gain: f32 = if mv == Move.Sweep { 0.55 } else if mv == Move.FlyKick { 0.58 } else if mv == Move.KickHigh { 0.55 } else { 0.48 }
+    let base_rate: f32 = if mv == Move.FlyKick { 0.94 } else if mv == Move.Sweep { 0.96 } else { 1.0 }
+    web.AudioBuf.play(mut g.audio, id, id, base_gain * rng_range(mut g.fx_rng, 0.92, 1.08), base_rate * rng_range(mut g.fx_rng, 0.94, 1.06), pan_of(x), false, 0.0)
+}
+
+pub fn sfx_jump(mut g: Game, x: f32) {
+    if g.headless || g.net_resim { return }
+    let id = if rng_below(mut g.fx_rng, 2u64) == 0u64 { SND_JUMP } else { SND_JUMP2 }
+    web.AudioBuf.play(mut g.audio, id, id, rng_range(mut g.fx_rng, 0.34, 0.42), rng_range(mut g.fx_rng, 0.93, 1.07), pan_of(x), false, 0.0)
+}
+
+pub fn sfx_land(mut g: Game, x: f32) {
+    if g.headless || g.net_resim { return }
+    let id = if rng_below(mut g.fx_rng, 2u64) == 0u64 { SND_LAND } else { SND_LAND2 }
+    web.AudioBuf.play(mut g.audio, id, id, rng_range(mut g.fx_rng, 0.42, 0.55), rng_range(mut g.fx_rng, 0.92, 1.08), pan_of(x), false, 0.0)
+}
+
+pub fn sfx_hit(mut g: Game, heavy: bool, x: f32) {
+    if g.headless || g.net_resim { return }
+    let k = rng_below(mut g.fx_rng, 3u64)
+    let id: u32 = if heavy {
+        if k == 0u64 { SND_HIT_HEAVY } else if k == 1u64 { SND_HIT_HEAVY2 } else { SND_HIT_HEAVY3 }
+    } else {
+        if k == 0u64 { SND_HIT_LIGHT } else if k == 1u64 { SND_HIT_LIGHT2 } else { SND_HIT_LIGHT3 }
+    }
+    let base_gain: f32 = if heavy { 0.86 } else { 0.84 }
+    web.AudioBuf.play(mut g.audio, id, id, base_gain * rng_range(mut g.fx_rng, 0.9, 1.06), rng_range(mut g.fx_rng, 0.95, 1.07), pan_of(x), false, 0.0)
+}
+
+pub fn sfx_block(mut g: Game, x: f32) {
+    if g.headless || g.net_resim { return }
+    let k = rng_below(mut g.fx_rng, 3u64)
+    let id = if k == 0u64 { SND_BLOCK } else if k == 1u64 { SND_BLOCK2 } else { SND_BLOCK3 }
+    web.AudioBuf.play(mut g.audio, id, id, rng_range(mut g.fx_rng, 0.72, 0.86), rng_range(mut g.fx_rng, 0.94, 1.08), pan_of(x), false, 0.0)
+}
+
+pub fn sfx_knockdown(mut g: Game, x: f32) {
+    if g.headless || g.net_resim { return }
+    web.AudioBuf.play(mut g.audio, SND_KNOCKDOWN, SND_KNOCKDOWN, rng_range(mut g.fx_rng, 0.88, 1.0), rng_range(mut g.fx_rng, 0.94, 1.04), pan_of(x), false, 0.0)
+}
+
+/// Score chime pitched up with the current combo so a streak plays a rising phrase.
+pub fn sfx_score(mut g: Game, combo: u32, x: f32) {
+    if g.headless || g.net_resim { return }
+    let step = if combo > 8u32 { 8u32 } else { combo }
+    let rate = 1.0 + step.to_f32() * 0.065
+    web.AudioBuf.play(mut g.audio, SND_SCORE, SND_SCORE, 0.34, rate, pan_of(x), false, 0.0)
+}
+
+pub fn sfx_cheer(mut g: Game) {
+    if g.headless || g.net_resim { return }
+    let id = if rng_below(mut g.fx_rng, 2u64) == 0u64 { SND_CHEER } else { SND_CHEER2 }
+    web.AudioBuf.play(mut g.audio, id, id, rng_range(mut g.fx_rng, 0.46, 0.56), rng_range(mut g.fx_rng, 0.95, 1.04), 0.0, false, 0.0)
 }
 
 pub fn music_start(mut g: Game, id: u32, voice: u32, gain: f32) {
@@ -245,43 +544,60 @@ pub fn music_stop(mut g: Game, fade: f32) {
     web.AudioBuf.stop(mut g.audio, MUSIC_VOICE_FIGHT, fade)
 }
 
+fn load_snd(mut g: Game, id: u32, pcm: Vec<f32>) {
+    web.AudioBuf.load_pcm_f32(mut g.audio, id, 16000u32, 1u16, pcm.view_of())
+}
+
 pub fn load_all_sounds(mut g: Game) {
-    let s_punch = snd_whoosh(0.09, 4500.0, 800.0, 0.55)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_PUNCH, 16000u32, 1u16, s_punch.view_of())
-    let s_kick = snd_whoosh(0.15, 3200.0, 450.0, 0.6)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_KICK, 16000u32, 1u16, s_kick.view_of())
-    let s_hl = snd_hit(0.13, 220.0, 110.0, 0.75, 0.55, 40.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_HIT_LIGHT, 16000u32, 1u16, s_hl.view_of())
-    let s_hh = snd_hit(0.26, 130.0, 55.0, 0.95, 0.6, 22.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_HIT_HEAVY, 16000u32, 1u16, s_hh.view_of())
-    let s_block = snd_hit(0.08, 640.0, 400.0, 0.35, 0.3, 55.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_BLOCK, 16000u32, 1u16, s_block.view_of())
-    let s_jump = snd_sweep(0.13, 320.0, 680.0, 0.32, false)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_JUMP, 16000u32, 1u16, s_jump.view_of())
-    let s_land = snd_hit(0.09, 110.0, 60.0, 0.6, 0.2, 45.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_LAND, 16000u32, 1u16, s_land.view_of())
-    let score: [f32; 2] = [880.0, 1320.0]
-    let s_score = snd_notes(score, 0.07, true, 0.32, 12.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_SCORE, 16000u32, 1u16, s_score.view_of())
-    let s_gong = snd_gong(1.6, 0.8)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_GONG, 16000u32, 1u16, s_gong.view_of())
-    let s_cheer = snd_cheer(1.7, 0.5)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_CHEER, 16000u32, 1u16, s_cheer.view_of())
-    let win: [f32; 6] = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5]
-    let s_win = snd_notes(win, 0.13, true, 0.36, 8.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_WIN, 16000u32, 1u16, s_win.view_of())
-    let lose: [f32; 5] = [392.0, 349.23, 293.66, 261.63, 196.0]
-    let s_lose = snd_notes(lose, 0.17, false, 0.5, 5.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_LOSE, 16000u32, 1u16, s_lose.view_of())
-    let promote: [f32; 7] = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0]
-    let s_promote = snd_notes(promote, 0.085, true, 0.34, 7.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_PROMOTE, 16000u32, 1u16, s_promote.view_of())
+    // Swings (3 variants each for punches and kicks, plus a low sweep).
+    load_snd(mut g, SND_PUNCH, snd_whoosh(0.09, 4500.0, 800.0, 0.55, 0x12345u64))
+    load_snd(mut g, SND_PUNCH2, snd_whoosh_band(0.085, 5200.0, 1100.0, 0.62, 0.35, 0x22222u64))
+    load_snd(mut g, SND_PUNCH3, snd_whoosh(0.105, 3800.0, 620.0, 0.55, 0x33333u64))
+    load_snd(mut g, SND_KICK, snd_whoosh(0.15, 3200.0, 450.0, 0.6, 0x44444u64))
+    load_snd(mut g, SND_KICK2, snd_whoosh_band(0.17, 2600.0, 380.0, 0.68, 0.45, 0x55555u64))
+    load_snd(mut g, SND_KICK3, snd_whoosh(0.19, 1900.0, 300.0, 0.62, 0x66666u64))
+    load_snd(mut g, SND_SWEEP, snd_whoosh_band(0.21, 1000.0, 170.0, 0.72, 0.5, 0x77777u64))
+
+    // Impacts: dry slap / sharp crack / meaty thud for light, boom / crunch variants for heavy.
+    load_snd(mut g, SND_HIT_LIGHT, snd_hit(0.11, 260.0, 130.0, 0.65, 0.5, 45.0, 0.35, 0xa1u64))
+    load_snd(mut g, SND_HIT_LIGHT2, snd_impact_ring(0.10, 330.0, 170.0, 0.55, 0.55, 55.0, 0.6, 720.0, 0.07, 90.0, 0xa2u64))
+    load_snd(mut g, SND_HIT_LIGHT3, snd_hit(0.13, 210.0, 95.0, 0.72, 0.45, 38.0, 0.25, 0xa3u64))
+    load_snd(mut g, SND_HIT_HEAVY, snd_hit(0.26, 150.0, 55.0, 0.95, 0.6, 22.0, 0.5, 0xb1u64))
+    load_snd(mut g, SND_HIT_HEAVY2, snd_impact_ring(0.30, 115.0, 42.0, 1.0, 0.55, 18.0, 0.35, 190.0, 0.13, 14.0, 0xb2u64))
+    load_snd(mut g, SND_HIT_HEAVY3, snd_impact_ring(0.24, 180.0, 65.0, 0.85, 0.65, 26.0, 0.7, 340.0, 0.09, 40.0, 0xb3u64))
+    load_snd(mut g, SND_KNOCKDOWN, snd_impact_ring(0.42, 130.0, 34.0, 1.05, 0.7, 12.0, 0.5, 110.0, 0.15, 8.0, 0xc1u64))
+
+    // Blocks: wooden tok, metallic clank, sharp parry.
+    load_snd(mut g, SND_BLOCK, snd_impact_ring(0.08, 680.0, 420.0, 0.35, 0.35, 70.0, 0.6, 1240.0, 0.18, 55.0, 0xd1u64))
+    load_snd(mut g, SND_BLOCK2, snd_impact_ring(0.10, 520.0, 380.0, 0.3, 0.3, 60.0, 0.5, 1650.0, 0.22, 40.0, 0xd2u64))
+    load_snd(mut g, SND_BLOCK3, snd_hit(0.07, 760.0, 500.0, 0.4, 0.4, 80.0, 0.7, 0xd3u64))
+
+    // Movement.
+    load_snd(mut g, SND_JUMP, snd_sweep(0.13, 320.0, 680.0, 0.32))
+    load_snd(mut g, SND_JUMP2, snd_sweep(0.16, 260.0, 610.0, 0.32))
+    load_snd(mut g, SND_LAND, snd_hit(0.11, 105.0, 55.0, 0.7, 0.28, 40.0, 0.1, 0xe1u64))
+    load_snd(mut g, SND_LAND2, snd_hit(0.14, 90.0, 45.0, 0.8, 0.32, 34.0, 0.12, 0xe2u64))
+
+    // Chimes, stings and crowd.
+    let score: [f32; 2] = [1046.5, 1567.98]
+    load_snd(mut g, SND_SCORE, snd_notes(score, 0.05, true, 0.28, 14.0))
+    load_snd(mut g, SND_GONG, snd_gong(1.8, 0.8))
+    load_snd(mut g, SND_CHEER, snd_cheer(1.7, 0.5, 0xc0ffeeu64))
+    load_snd(mut g, SND_CHEER2, snd_cheer(1.9, 0.48, 0xbeef42u64))
+    let win: [f32; 8] = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1046.5, 1318.51, 1567.98]
+    load_snd(mut g, SND_WIN, snd_notes_octave(win, 0.11, true, 0.32, 8.0, 0.12))
+    let lose: [f32; 6] = [392.0, 349.23, 293.66, 261.63, 196.0, 146.83]
+    load_snd(mut g, SND_LOSE, snd_notes(lose, 0.17, false, 0.5, 5.0))
+    let promote: [f32; 8] = [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0]
+    load_snd(mut g, SND_PROMOTE, snd_notes_octave(promote, 0.08, true, 0.32, 7.0, 0.1))
     let blip: [f32; 1] = [988.0]
-    let s_blip = snd_notes(blip, 0.055, true, 0.3, 30.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_BLIP, 16000u32, 1u16, s_blip.view_of())
+    load_snd(mut g, SND_BLIP, snd_notes(blip, 0.055, true, 0.3, 30.0))
     let ready: [f32; 1] = [660.0]
-    let s_ready = snd_notes(ready, 0.11, true, 0.28, 20.0)
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_READY, 16000u32, 1u16, s_ready.view_of())
-    let m_fight = music_fight()
-    web.AudioBuf.load_pcm_f32(mut g.audio, SND_MUSIC_FIGHT, 16000u32, 1u16, m_fight.view_of())
+    load_snd(mut g, SND_READY, snd_notes(ready, 0.11, true, 0.28, 20.0))
+
+    // Stage themes.
+    load_snd(mut g, SND_MUSIC_FIGHT, song_fight_a())
+    load_snd(mut g, SND_MUSIC_FIGHT2, song_fight_b())
+    load_snd(mut g, SND_MUSIC_FIGHT3, song_fight_c())
+    load_snd(mut g, SND_MUSIC_FIGHT4, song_fight_d())
 }

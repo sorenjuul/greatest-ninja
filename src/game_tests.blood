@@ -814,3 +814,35 @@ test "the client redirects to the outage page on quota replies" {
     let _ = notify(mut g3, web.HostEvent.FetchOk(REQ_PING, web.FetchReply { status: 200u32, body: "ok" }), mut cmds3)
     assert cmds3.host.len() == 0u64
 }
+
+test "each belt tier has its own fight theme and duels use the final one" {
+    assert music_for_rank(0u64, false) == SND_MUSIC_FIGHT
+    assert music_for_rank(2u64, false) == SND_MUSIC_FIGHT
+    assert music_for_rank(3u64, false) == SND_MUSIC_FIGHT2
+    assert music_for_rank(4u64, false) == SND_MUSIC_FIGHT2
+    assert music_for_rank(5u64, false) == SND_MUSIC_FIGHT3
+    assert music_for_rank(6u64, false) == SND_MUSIC_FIGHT3
+    assert music_for_rank(7u64, false) == SND_MUSIC_FIGHT4
+    assert music_for_rank(9u64, false) == SND_MUSIC_FIGHT4
+    assert music_for_rank(0u64, true) == SND_MUSIC_FIGHT4
+}
+
+test "combat sound helpers stay silent in headless simulations and emit otherwise" {
+    let g = Game.new()
+    g.headless = true
+    sfx_play(mut g, SND_HIT_LIGHT, 1.0, 1.0, 0.0)
+    sfx_hit(mut g, true, 300.0)
+    sfx_block(mut g, 500.0)
+    sfx_knockdown(mut g, 480.0)
+    sfx_swing(mut g, Move.KickHigh, 600.0)
+    sfx_score(mut g, 3u32, 500.0)
+    sfx_cheer(mut g)
+    music_start(mut g, music_for_rank(4u64, false), MUSIC_VOICE_FIGHT, 0.5)
+    music_stop(mut g, 0.2)
+    assert web.AudioBuf.is_empty(g.audio)
+    let live = Game.new()
+    sfx_swing(mut live, Move.Sweep, 300.0)
+    assert !web.AudioBuf.is_empty(live.audio)
+    assert pan_of(0.0) < 0.0
+    assert pan_of(STAGE_W) > 0.0
+}
