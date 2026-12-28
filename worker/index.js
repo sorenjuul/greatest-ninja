@@ -2,7 +2,12 @@ import GAME_WASM from "./game.wasm";
 
 const TOP_LIMIT = 100;
 const CHALLENGE_TTL_MS = 2 * 60 * 60 * 1000;
-const MAX_CHALLENGES = 500;
+// Pending challenges are capped per sweep; the cap is an abuse guard, not a budget,
+// so it is well above a busy day's burst of runs.
+const MAX_CHALLENGES = 2000;
+// Stale challenges are swept by an alarm rather than on every /api/start, so
+// starting a run stays O(1) in storage work however many runs are pending.
+const PRUNE_EVERY_MS = 10 * 60 * 1000;
 const MAX_TICKS = 300000;
 const MAX_BODY = 500000;
 // Ticks replayed per request. Workers Free allows 10 ms CPU per invocation; the wasm
@@ -159,6 +164,7 @@ export class Leaderboard {
     this.room = null;
     this._sockets = null;
     this.rl = new Map();
+    this.topCache = null;
   }
 
   wasm() {
@@ -347,10 +353,12 @@ export class Leaderboard {
         prev.close(4001, "replaced");
       } catch {}
     }
+    // A first connect needs no write: the stored room already holds the reset flags.
+    const dirty = room.hello[role] || room.done[role] || room.paired;
     room.hello[role] = false;
     room.paired = false;
     room.done[role] = false;
-    await this.duelSave(room);
+    if (dirty) await this.duelSave(room);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -378,8 +386,9 @@ export class Leaderboard {
     if (msg.startsWith("hi ")) {
       room.names[role] = cleanName(msg.slice(3));
       room.hello[role] = true;
-      await this.duelSave(room);
-      await this.duelMaybeGo(room);
+      // The second hello saves once, together with the paired flag, inside duelMaybeGo.
+      if (!room.paired && socks.p && socks.o && room.hello.p && room.hello.o) await this.duelMaybeGo(room);
+      else await this.duelSave(room);
       return;
     }
     if (msg.startsWith("ping ")) {
@@ -392,9 +401,12 @@ export class Leaderboard {
     }
     if (msg === "done") {
       room.done[role] = true;
-      await this.duelSave(room);
       this.duelSend(socks[other], "done");
-      if (room.done.p && room.done.o) await this.duelWipe(room);
+      if (room.done.p && room.done.o) {
+        await this.duelWipe(room);
+        return;
+      }
+      await this.duelSave(room);
       return;
     }
     if (room.paired) this.duelSend(socks[other], msg);
@@ -421,20 +433,24 @@ export class Leaderboard {
     room.hello[role] = false;
     room.paired = false;
     room.done[role] = false;
-    await this.duelSave(room);
     this.duelSend(socks[other], "peer-left");
     if (!socks.p && !socks.o) await this.duelWipe(room);
+    else await this.duelSave(room);
   }
 
   async alarm() {
     const room = await this.duelRoom();
-    if (room) await this.duelWipe(room);
-    else await this.storage.deleteAll();
+    if (room) {
+      await this.duelWipe(room);
+      return;
+    }
+    const now = Date.now();
+    const left = await this.pruneChallenges(now);
+    if (left > 0) await this.storage.setAlarm(now + PRUNE_EVERY_MS);
   }
 
   async start() {
     const now = Date.now();
-    await this.pruneChallenges(now);
     const rand = crypto.getRandomValues(new Uint8Array(16));
     const cid = hex(rand.subarray(0, 8));
     let lo = (rand[8] | (rand[9] << 8) | (rand[10] << 16) | (rand[11] << 24)) >>> 0;
@@ -442,12 +458,15 @@ export class Leaderboard {
     if (lo === 0 && hi === 0) lo = 1;
     const seed = (BigInt(hi) << 32n) | BigInt(lo);
     await this.storage.put("ch:" + cid, { lo, hi, at: now });
+    const alarm = await this.storage.getAlarm();
+    if (alarm === null) await this.storage.setAlarm(now + PRUNE_EVERY_MS);
     return text(`ok ${cid} ${seed.toString()}`);
   }
 
+  /// Deletes expired challenges (and the oldest ones over MAX_CHALLENGES); returns how many live rows remain.
   async pruneChallenges(now) {
     const all = await this.storage.list({ prefix: "ch:" });
-    if (all.size === 0) return;
+    if (all.size === 0) return 0;
     const stale = [];
     const live = [];
     for (const [key, value] of all) {
@@ -459,6 +478,7 @@ export class Leaderboard {
       for (const [key] of live.slice(0, live.length - MAX_CHALLENGES)) stale.push(key);
     }
     for (const key of stale) await this.storage.delete(key);
+    return Math.min(live.length, MAX_CHALLENGES);
   }
 
   async reset() {
@@ -466,6 +486,7 @@ export class Leaderboard {
     const all = await this.storage.list({ prefix: "ch:" });
     for (const key of all.keys()) await this.storage.delete(key);
     await this.storage.delete("top");
+    this.topCache = null;
     return text("ok reset");
   }
 
@@ -484,7 +505,7 @@ export class Leaderboard {
     for (const r of renameList || []) {
       if (r && typeof r.from === "string" && typeof r.to === "string") rename.set(cleanName(r.from), cleanName(r.to));
     }
-    const list = (await this.storage.get("top")) || [];
+    const list = (await this.readTop()).slice();
     const kept = [];
     let changed = 0;
     for (const e of list) {
@@ -500,14 +521,22 @@ export class Leaderboard {
       kept.push(e);
     }
     await this.storage.put("top", kept);
+    this.topCache = kept;
     return text(`ok ${changed}`);
+  }
+
+  /// The board list is small and read on every title load / leaderboard view, so keep it in
+  /// instance memory and refresh the cache only on writes.
+  async readTop() {
+    if (!this.topCache) this.topCache = (await this.storage.get("top")) || [];
+    return this.topCache;
   }
 
   async top(url) {
     let limit = Number(url.searchParams.get("limit") || "100");
     if (!Number.isFinite(limit)) limit = TOP_LIMIT;
     limit = Math.max(1, Math.min(TOP_LIMIT, Math.floor(limit)));
-    const list = (await this.storage.get("top")) || [];
+    const list = await this.readTop();
     let out = `count ${list.length}\ncutoff ${list.length >= TOP_LIMIT ? list[TOP_LIMIT - 1].score : 0}\n`;
     for (const e of list.slice(0, limit)) {
       out += `${e.name}|${e.score}|${e.rank}|${e.cleared ? 1 : 0}\n`;
@@ -530,7 +559,7 @@ export class Leaderboard {
     if (!/^[0-9a-f]{16}$/.test(cid)) return text("ERR badreq");
     if (rec.length === 0 || rec.length > MAX_BODY) return text("ERR badreq");
     const challenge = await this.storage.get("ch:" + cid);
-    if (!challenge) return text("ERR expired");
+    if (!challenge || Date.now() - challenge.at > CHALLENGE_TTL_MS) return text("ERR expired");
     let bytes;
     try {
       const bin = atob(rec);
@@ -548,7 +577,7 @@ export class Leaderboard {
     const ex = this.wasm();
     const handle = ex.gn_replay_begin(challenge.lo >>> 0, challenge.hi >>> 0);
     if (typeof handle !== "bigint" || handle === 0n) return text("ERR server", 500);
-    const session = { cid, handle, bytes, total: bytes.length, off: 0, name, ptr: 0, cap: 0 };
+    const session = { cid, handle, bytes, total: bytes.length, off: 0, name, ptr: 0, cap: 0, challenge };
     this.sessions.set(cid, session);
     return await this.pump(session, challenge);
   }
@@ -563,8 +592,8 @@ export class Leaderboard {
     const cid = String(body.cid || "");
     const session = this.sessions.get(cid);
     if (!session) return text("RESTART");
-    const challenge = await this.storage.get("ch:" + cid);
-    if (!challenge) {
+    const challenge = session.challenge;
+    if (!challenge || Date.now() - challenge.at > CHALLENGE_TTL_MS) {
       this.dropSession(cid);
       return text("ERR expired");
     }
@@ -625,7 +654,7 @@ export class Leaderboard {
       await this.storage.delete("ch:" + session.cid);
       return text("ERR notop");
     }
-    const list = (await this.storage.get("top")) || [];
+    const list = (await this.readTop()).slice();
     let pos = list.findIndex((e) => score > e.score);
     if (pos < 0) pos = list.length;
     if (pos >= TOP_LIMIT) {
@@ -635,6 +664,7 @@ export class Leaderboard {
     list.splice(pos, 0, { name: session.name, score, rank, cleared, at: Date.now() });
     if (list.length > TOP_LIMIT) list.length = TOP_LIMIT;
     await this.storage.put("top", list);
+    this.topCache = list;
     await this.storage.delete("ch:" + session.cid);
     return text(`OK ${pos + 1} ${score}`);
   }
