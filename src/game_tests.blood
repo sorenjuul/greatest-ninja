@@ -1,0 +1,519 @@
+namespace gn
+
+fn advance(mut g: Game, mut cmds: web.Cmds<Msg>, ms: f32) {
+    let n = (ms / 8.3334).to_u64() + 1u64
+    for _ in 0..n {
+        step_game(mut g, 8.3334, mut cmds)
+    }
+}
+
+test "a clean head punch scores two and staggers the opponent" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.p.x = 330.0
+    g.o.x = 400.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.PunchHigh
+    g.p.move_t = 100.0
+    resolve_hits(mut g)
+    assert g.score_p == 2u32
+    assert g.score_o == 0u32
+    assert g.o.action == Action.Hit
+    assert g.p.hit_done
+    assert g.hitstop_t > 0.0
+    step_game(mut g, 8.3334, mut cmds)
+}
+
+test "a held block stops the blow and keeps the score" {
+    let g = Game.new()
+    g.p.x = 330.0
+    g.o.x = 405.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.KickHigh
+    g.p.move_t = 150.0
+    g.o.action = Action.Block
+    let before = g.o.x
+    resolve_hits(mut g)
+    assert g.score_p == 0u32
+    assert g.o.action == Action.Block
+    assert g.o.x > before
+    assert g.p.hit_done
+    g.p.mv = Move.Sweep
+    g.p.move_t = 150.0
+    g.p.hit_done = false
+    resolve_hits(mut g)
+    assert g.score_p == 1u32
+    assert g.o.action == Action.Down
+}
+
+test "crouch dodges the high punch and punishes with a low one" {
+    let g = Game.new()
+    g.p.x = 330.0
+    g.o.x = 395.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.PunchHigh
+    g.p.move_t = 100.0
+    g.o.action = Action.Crouch
+    resolve_hits(mut g)
+    assert g.score_p == 0u32
+    g.p.mv = Move.PunchLow
+    g.p.move_t = 80.0
+    g.p.hit_done = false
+    resolve_hits(mut g)
+    assert g.score_p == 1u32
+    assert g.o.action == Action.Hit
+}
+
+test "a round ends at six points and the match ends at two rounds" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    assert g.phase == Phase.Intro
+    advance(mut g, mut cmds, 3600.0)
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.winner == 1u8
+    assert g.wins_p == 1u64
+    advance(mut g, mut cmds, 2400.0)
+    assert g.phase == Phase.Ready
+    assert g.round == 1u64
+    assert g.score_p == 0u32
+    advance(mut g, mut cmds, 1300.0)
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.wins_p == 2u64
+    advance(mut g, mut cmds, 2400.0)
+    assert g.phase == Phase.MatchEnd
+    assert g.match_winner == 1u8
+    advance(mut g, mut cmds, 2600.0)
+    assert g.rank == 1u64
+    assert g.phase == Phase.Intro
+}
+
+test "losing two rounds ends the run and returns to the title" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    advance(mut g, mut cmds, 3600.0)
+    assert g.phase == Phase.Fight
+    g.score_o = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    advance(mut g, mut cmds, 2400.0)
+    advance(mut g, mut cmds, 1300.0)
+    g.score_o = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    advance(mut g, mut cmds, 2400.0)
+    assert g.phase == Phase.MatchEnd
+    advance(mut g, mut cmds, 2600.0)
+    assert g.phase == Phase.Defeat
+    assert g.run_over
+    assert g.final_score == g.run_score
+    assert g.wins_o == 2u64
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    assert g.phase == Phase.Title
+    assert g.run_score == 0u64
+    assert !g.run_over
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    assert g.phase == Phase.Intro
+    assert g.rank == 0u64
+    assert g.wins_o == 0u64
+}
+
+test "a rushing bot can beat the white belt" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    let steps: u64 = 0u64
+    while g.rank == 0u64 && steps < 24000u64 {
+        g.input.right = g.phase == Phase.Fight && (g.o.x - g.p.x) > 92.0
+        if g.phase == Phase.Fight && (g.o.x - g.p.x) <= 92.0 && g.hitstop_t <= 0.0 {
+            g.punch_edge = true
+        }
+        if g.phase == Phase.Defeat || g.phase == Phase.Title {
+            g.confirm_edge = true
+        }
+        step_game(mut g, 8.3334, mut cmds)
+        steps += 1u64
+    }
+    assert g.rank == 1u64
+    assert g.best == 1u64
+    assert g.phase == Phase.Intro
+}
+
+test "the bottom belt has the gentlest numbers and the top the sharpest" {
+    let lo = rank_def(0u64)
+    let hi = rank_def(9u64)
+    assert hi.think_ms < lo.think_ms
+    assert hi.block > lo.block
+    assert hi.attack > lo.attack
+    assert rank_def(5u64).stage == 5u32
+    assert belt_color(0u64) != belt_color(9u64)
+}
+
+test "every opponent has a distinct fighting style" {
+    assert rank_def(0u64).style == Style.Karate
+    assert rank_def(1u64).style == Style.Capoeira
+    assert rank_def(2u64).style == Style.Boxer
+    assert rank_def(3u64).style == Style.Wushu
+    assert rank_def(4u64).style == Style.Shinobi
+    assert rank_def(5u64).style == Style.Taekwondo
+    assert rank_def(6u64).style == Style.Grappler
+    assert rank_def(7u64).style == Style.MuayThai
+    assert rank_def(8u64).style == Style.Kyokushin
+    assert rank_def(9u64).style == Style.Grandmaster
+}
+test "there is a small boxer and a big grappler on the ladder" {
+    let boxer = rank_def(2u64)
+    let big = rank_def(6u64)
+    assert boxer.style == Style.Boxer && boxer.size < 0.9
+    assert big.style == Style.Grappler && big.size > 1.2
+    assert style_name(boxer.style) == "BOXING"
+    let bai = style_ai(boxer.style)
+    assert bai.w_kick_high == 0.0 && bai.w_sweep == 0.0 && bai.air_kick_p == 0.0
+    let gai = style_ai(big.style)
+    assert gai.w_sweep > gai.w_kick_high
+}
+
+test "the player is a black ninja whose belt follows the rank" {
+    let g = Game.new()
+    let l0 = player_look(g)
+    assert l0.gi == "#20202c"
+    assert l0.sash == belt_color(0u64)
+    g.rank = 1u64
+    assert player_look(g).sash == belt_color(1u64)
+    g.rank = 7u64
+    assert player_look(g).sash == "#e04848"
+    assert belt_color(0u64) != belt_color(4u64) && belt_color(4u64) != belt_color(9u64)
+    let o = opponent_look(g)
+    assert o.gi != l0.gi
+    assert o.size == rank_def(7u64).size
+}
+
+test "the boxer opponent only throws punches" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    g.rank = 2u64
+    start_bout(mut g)
+    advance(mut g, mut cmds, 3600.0)
+    assert g.phase == Phase.Fight
+    assert g.o.scale < 0.9
+    let kicks = 0u64
+    let punches = 0u64
+    for _ in 0..5000u64 {
+        if g.phase != Phase.Fight { break }
+        g.input.right = true
+        step_game(mut g, 8.3334, mut cmds)
+        if g.o.action == Action.Attack {
+            if g.o.mv == Move.KickHigh || g.o.mv == Move.Sweep || g.o.mv == Move.FlyKick { kicks += 1u64 }
+            if g.o.mv == Move.PunchHigh || g.o.mv == Move.PunchLow || g.o.mv == Move.FlyPunch { punches += 1u64 }
+        }
+    }
+    assert kicks == 0u64
+    assert punches > 0u64
+}
+
+test "opponent looks match their fighting styles" {
+    let g = Game.new()
+    g.rank = 0u64
+    let karate = opponent_look(g)
+    assert karate.top == Top.Gi && karate.head == Head.Hair && karate.band
+    g.rank = 1u64
+    let capo = opponent_look(g)
+    assert capo.top == Top.Bare && capo.legs == Legs.Pants
+    g.rank = 2u64
+    let boxer = opponent_look(g)
+    assert boxer.hands == Hands.Gloves && boxer.legs == Legs.Shorts && boxer.top == Top.Bare
+    g.rank = 3u64
+    let kungfu = opponent_look(g)
+    assert kungfu.head == Head.Bun && kungfu.top == Top.Robe && kungfu.hands == Hands.Wraps
+    g.rank = 4u64
+    assert opponent_look(g).head == Head.Hood
+    g.rank = 5u64
+    let tkd = opponent_look(g)
+    assert tkd.top == Top.Dobok && tkd.head == Head.Hair
+    g.rank = 6u64
+    let grap = opponent_look(g)
+    assert grap.top == Top.Jitsu && grap.head == Head.Bald && grap.size > 1.2
+    g.rank = 7u64
+    let muay = opponent_look(g)
+    assert muay.head == Head.Wrap && muay.hands == Hands.Wraps && muay.legs == Legs.Shorts
+    g.rank = 8u64
+    let kyo = opponent_look(g)
+    assert kyo.head == Head.Bald && kyo.top == Top.Gi
+    g.rank = 9u64
+    let master = opponent_look(g)
+    assert master.head == Head.Beard && master.top == Top.Robe
+    let pl = player_look(g)
+    assert pl.head == Head.Hood && pl.top == Top.Gi && pl.legs == Legs.Pants && pl.hands == Hands.Bare
+}
+
+test "clean hits score points and combos build" {
+    let g = Game.new()
+    g.p.x = 330.0
+    g.o.x = 400.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.PunchHigh
+    g.p.move_t = 100.0
+    resolve_hits(mut g)
+    assert g.run_score == 200u64
+    assert g.combo == 1u32
+    g.o.action = Action.Idle
+    g.o.stun_t = 0.0
+    g.p.hit_done = false
+    g.p.move_t = 100.0
+    resolve_hits(mut g)
+    assert g.combo == 2u32
+    assert g.run_score == 450u64
+    g.o.action = Action.Idle
+    g.o.stun_t = 0.0
+    g.p.hit_done = false
+    g.p.move_t = 100.0
+    resolve_hits(mut g)
+    assert g.combo == 3u32
+    assert g.run_score == 750u64
+}
+
+test "a counter hit and a knockdown add bonus points" {
+    let g = Game.new()
+    g.p.x = 330.0
+    g.o.x = 400.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.PunchHigh
+    g.p.move_t = 100.0
+    g.o.action = Action.Attack
+    g.o.mv = Move.PunchHigh
+    g.o.move_t = 10.0
+    resolve_hits(mut g)
+    assert g.run_score == 300u64
+    assert g.combo == 1u32
+    let g2 = Game.new()
+    g2.p.x = 330.0
+    g2.o.x = 430.0
+    g2.p.action = Action.Attack
+    g2.p.mv = Move.Sweep
+    g2.p.move_t = 130.0
+    resolve_hits(mut g2)
+    assert g2.run_score == 200u64
+    assert g2.o.action == Action.Down
+}
+
+test "blocking scores and taking a hit breaks the combo" {
+    let g = Game.new()
+    g.p.x = 330.0
+    g.o.x = 405.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.KickHigh
+    g.p.move_t = 150.0
+    g.o.action = Action.Block
+    resolve_hits(mut g)
+    assert g.run_score == 20u64
+    assert g.score_p == 0u32
+    g.combo = 4u32
+    g.p.x = 330.0
+    g.o.x = 400.0
+    g.o.action = Action.Attack
+    g.o.mv = Move.PunchHigh
+    g.o.move_t = 100.0
+    g.o.hit_done = false
+    g.p.action = Action.Idle
+    g.p.crouching = false
+    g.p.blocking = false
+    g.p.hit_done = false
+    g.p.mv = Move.None
+    resolve_hits(mut g)
+    assert g.combo == 0u32
+    assert g.run_score == 20u64
+    assert g.score_o == 2u32
+}
+
+test "round and bout wins pay bonuses" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    advance(mut g, mut cmds, 3600.0)
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    g.score_o = 2u32
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.round_bonus == 900u64
+    assert g.run_score == 900u64
+    advance(mut g, mut cmds, 2400.0)
+    advance(mut g, mut cmds, 1300.0)
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.round_bonus == 1100u64
+    advance(mut g, mut cmds, 2400.0)
+    assert g.phase == Phase.MatchEnd
+    advance(mut g, mut cmds, 2600.0)
+    assert g.rank == 1u64
+    assert g.bout_bonus == 1250u64
+    assert g.run_score == 900u64 + 1100u64 + 1250u64
+    assert g.phase == Phase.Intro
+}
+
+test "finishing a run in the top 100 opens the name entry" {
+    let g = Game.new()
+    g.headless = true
+    g.online = true
+    g.have_challenge = true
+    g.cid = "abc"
+    g.run_score = 4200u64
+    g.top_count = 100u32
+    g.cutoff = 4200u64
+    finish_run(mut g, false)
+    assert g.final_score == 4200u64
+    assert g.run_over
+    assert !g.recording
+    assert !g.qualified
+    assert g.phase == Phase.Defeat
+    let g2 = Game.new()
+    g2.online = true
+    g2.top_count = 12u32
+    g2.run_score = 900u64
+    finish_run(mut g2, true)
+    assert g2.qualified
+    assert g2.phase == Phase.NameEntry
+    assert g2.run_cleared
+    let g3 = Game.new()
+    g3.top_count = 0u32
+    g3.run_score = 99999u64
+    finish_run(mut g3, false)
+    assert !g3.qualified
+    assert g3.phase == Phase.Defeat
+}
+
+test "a recorded run replays headlessly to the same score" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.offline = true
+    g.seed = 0x1122334455667788u64
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    assert g.phase == Phase.Intro
+    assert g.recording
+    assert g.rec.len() > 0u64
+    assert g.rec[0u64] == 128u8
+    let steps = 0u64
+    while !g.run_over && steps < 60000u64 {
+        g.input.right = g.phase == Phase.Fight && (g.o.x - g.p.x) > 92.0
+        g.input.left = false
+        if g.phase == Phase.Fight && (g.o.x - g.p.x) <= 92.0 && g.hitstop_t <= 0.0 {
+            g.punch_edge = true
+        }
+        step_game(mut g, 8.3334, mut cmds)
+        steps += 1u64
+    }
+    assert g.run_over
+    assert g.final_score > 0u64
+    assert g.rec.len() > 100u64
+    assert !g.recording
+    let h = gn_replay_begin(0x55667788u32, 0x11223344u32)
+    let over = 0u32
+    let i = 0u64
+    while i < g.rec.len() && over == 0u32 {
+        over = gn_replay_byte(h, g.rec[i].to_u32())
+        i += 1u64
+    }
+    let p = gn_replay_end(h)
+    assert over == 1u32
+    assert (p & 0xFFFF_FFFFu64) == g.final_score
+    assert ((p >> 32u64) & 0xFFu64) == g.rank
+    assert ((p >> 48u64) & 1u64) == 1u64
+    assert (((p >> 49u64) & 1u64) == 1u64) == g.run_cleared
+}
+
+test "a tampered transcript does not reproduce the score" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.confirm_edge = true
+    advance(mut g, mut cmds, 60.0)
+    let h = gn_replay_begin(0x55667788u32, 0x11223344u32)
+    let over = 0u32
+    while over == 0u32 {
+        over = gn_replay_byte(h, 128u32)
+    }
+    let p = gn_replay_end(h)
+    // confirm-only transcript never lands a hit, so the score is zero and the run is over
+    assert over == 1u32
+    assert (p & 0xFFFF_FFFFu64) == 0u64
+}
+
+test "challenge, top list and submit replies parse" {
+    let g = Game.new()
+    g.connecting = true
+    on_challenge_reply(mut g, web.FetchReply { status: 200u32, body: "ok 0123456789abcdef 987654321012345" })
+    assert g.have_challenge
+    assert g.cid == "0123456789abcdef"
+    assert g.seed == 987654321012345u64
+    assert g.confirm_edge
+    assert !g.connecting && !g.offline
+    parse_top(mut g, "count 57\ncutoff 12300\nSENSEI|48200|10|1\nBOB|12000|3|0\n")
+    assert g.top_loaded
+    assert g.top_count == 57u32
+    assert g.cutoff == 12300u64
+    assert g.top_name == "SENSEI"
+    assert g.top_score == 48200u64
+    g.phase = Phase.NameEntry
+    g.submitting = true
+    g.final_score = 48200u64
+    g.cid = "0123456789abcdef"
+    let cmds = web.Cmds.new<Msg>()
+    on_submit_reply(mut g, mut cmds, web.FetchReply { status: 200u32, body: "MORE" })
+    assert g.submitting
+    assert cmds.host.len() == 1u64
+    on_submit_reply(mut g, mut cmds, web.FetchReply { status: 200u32, body: "OK 7 48200" })
+    assert g.result_ok
+    assert g.result_rank == 7u32
+    assert g.result_score == 48200u64
+    assert g.phase == Phase.Result
+    assert !g.submitting
+    let g2 = Game.new()
+    let cmds2 = web.Cmds.new<Msg>()
+    g2.phase = Phase.NameEntry
+    g2.submitting = true
+    g2.final_score = 100u64
+    on_submit_reply(mut g2, mut cmds2, web.FetchReply { status: 200u32, body: "ERR notop" })
+    assert g2.phase == Phase.Result
+    assert !g2.result_ok
+    assert g2.result_reason == "notop"
+    assert result_reason_text(g2.result_reason) == "DID NOT MAKE THE TOP 100"
+    let g3 = Game.new()
+    g3.connecting = true
+    on_challenge_reply(mut g3, web.FetchReply { status: 500u32, body: "" })
+    assert g3.offline
+    assert !g3.have_challenge
+    assert !g3.confirm_edge
+}
+
+test "names and scores format" {
+    assert fmt_score(0u64) == "0"
+    assert fmt_score(999u64) == "999"
+    assert fmt_score(1234u64) == "1,234"
+    assert fmt_score(1234567u64) == "1,234,567"
+    assert sanitize_name("  bob  ") == "BOB"
+    assert sanitize_name("a|b!") == "AB"
+    assert sanitize_name("   ") == "NINJA"
+    assert sanitize_name("abcdefghijklmnop") == "ABCDEFGHIJKL"
+    assert sanitize_name("k.o_1-2") == "K.O_1-2"
+}

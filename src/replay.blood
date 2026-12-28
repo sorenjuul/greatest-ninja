@@ -1,0 +1,91 @@
+namespace gn
+
+// Headless replay entry points used by the leaderboard Durable Object to re-simulate
+// a submitted run byte-for-byte and derive the authoritative score.
+
+const REPLAY_OVER: u64 = 1u64 << 48u64
+const REPLAY_CLEARED: u64 = 1u64 << 49u64
+
+fn pack_state(g: Game) -> u64 {
+    let phase_code: u64 = match g.phase {
+        .Title => 0u64,
+        .Intro => 1u64,
+        .Ready => 2u64,
+        .Fight => 3u64,
+        .RoundEnd => 4u64,
+        .MatchEnd => 5u64,
+        .Defeat => 6u64,
+        .Victory => 7u64,
+        .NameEntry => 8u64,
+        .Result => 9u64,
+    }
+    let score = if g.run_over { g.final_score } else { g.run_score }
+    (score & 0xFFFF_FFFFu64)
+        | ((g.rank & 0xFFu64) << 32u64)
+        | ((phase_code & 0xFFu64) << 40u64)
+        | (if g.run_over { REPLAY_OVER } else { 0u64 })
+        | (if g.run_cleared { REPLAY_CLEARED } else { 0u64 })
+}
+
+/// Creates a fresh headless game seeded with the 64-bit challenge seed.
+/// Returns a box handle (0 on failure).
+@export("gn_replay_begin")
+pub fn gn_replay_begin(seed_lo: u32, seed_hi: u32) -> u64 {
+    let g = Game.new()
+    g.headless = true
+    g.seed = (seed_hi.to_u64() << 32u64) | seed_lo.to_u64()
+    std.hot.box_new(web.IslandHost.new<Game, Msg>(move g))
+}
+
+/// Replays up to `budget` transcript bytes copied into wasm memory by the host.
+/// Returns `consumed | (over << 32)`; stops early once the run is over.
+@export("gn_replay_run")
+pub fn gn_replay_run(handle: u64, bytes: [u8], budget: u32) -> u64 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u64 }
+    let total = bytes.len()
+    let limit = if budget.to_u64() < total { budget.to_u64() } else { total }
+    let i = 0u64
+    while i < limit && !h.state.run_over {
+        apply_input_byte(mut h.state, bytes[i])
+        tick(mut h.state, SIM_STEP, mut h.cmds)
+        i += 1u64
+    }
+    h.cmds.clear()
+    let over = if h.state.run_over { 1u64 } else { 0u64 }
+    let packed = i | (over << 32u64)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    packed
+}
+
+/// Advances one 120 Hz tick using the transcript byte. Returns 1 once the run is over.
+@export("gn_replay_byte")
+pub fn gn_replay_byte(handle: u64, b: u32) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    if !h.state.run_over {
+        apply_input_byte(mut h.state, (b & 0xFFu32).to_u8())
+        tick(mut h.state, SIM_STEP, mut h.cmds)
+        h.cmds.clear()
+    }
+    let over = if h.state.run_over { 1u32 } else { 0u32 }
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    over
+}
+
+/// Packed state: score(bits 0-31) | belts cleared rank(32-39) | phase(40-47) | over(48) | cleared(49).
+@export("gn_replay_info")
+pub fn gn_replay_info(handle: u64) -> u64 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u64 }
+    let p = pack_state(h.state)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    p
+}
+
+/// Returns the packed final state and frees the replay.
+@export("gn_replay_end")
+pub fn gn_replay_end(handle: u64) -> u64 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u64 }
+    let p = pack_state(h.state)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    let _ = std.hot.try_box_drop<web.IslandHost<Game, Msg>>(handle)
+    p
+}

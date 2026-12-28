@@ -1,0 +1,99 @@
+namespace gn
+
+pub const LADDER_LEN: u64 = 10u64
+
+@derive(Copy, Eq, Show)
+pub enum Style { Karate, Capoeira, Boxer, Wushu, Shinobi, Taekwondo, Grappler, MuayThai, Kyokushin, Grandmaster }
+
+@derive(Copy)
+pub struct StyleAi {
+    pub w_punch_high: f32
+    pub w_punch_low: f32
+    pub w_kick_high: f32
+    pub w_sweep: f32
+    pub jump_in: f32
+    pub air_kick_p: f32
+    pub retreat: f32
+    pub standoff: f32
+    pub think_scale: f32
+}
+
+pub fn style_ai(s: Style) -> StyleAi {
+    match s {
+        .Karate => StyleAi { w_punch_high: 0.34, w_punch_low: 0.14, w_kick_high: 0.34, w_sweep: 0.18, jump_in: 0.10, air_kick_p: 0.70, retreat: 0.30, standoff: 64.0, think_scale: 1.0 },
+        .Capoeira => StyleAi { w_punch_high: 0.08, w_punch_low: 0.06, w_kick_high: 0.22, w_sweep: 0.64, jump_in: 0.40, air_kick_p: 0.92, retreat: 0.45, standoff: 70.0, think_scale: 0.92 },
+        .Boxer => StyleAi { w_punch_high: 0.62, w_punch_low: 0.38, w_kick_high: 0.0, w_sweep: 0.0, jump_in: 0.04, air_kick_p: 0.0, retreat: 0.22, standoff: 58.0, think_scale: 0.62 },
+        .Wushu => StyleAi { w_punch_high: 0.12, w_punch_low: 0.06, w_kick_high: 0.52, w_sweep: 0.30, jump_in: 0.30, air_kick_p: 0.90, retreat: 0.35, standoff: 92.0, think_scale: 0.95 },
+        .Shinobi => StyleAi { w_punch_high: 0.26, w_punch_low: 0.14, w_kick_high: 0.24, w_sweep: 0.36, jump_in: 0.42, air_kick_p: 0.75, retreat: 0.42, standoff: 72.0, think_scale: 0.85 },
+        .Taekwondo => StyleAi { w_punch_high: 0.10, w_punch_low: 0.04, w_kick_high: 0.66, w_sweep: 0.20, jump_in: 0.34, air_kick_p: 0.95, retreat: 0.30, standoff: 88.0, think_scale: 0.82 },
+        .Grappler => StyleAi { w_punch_high: 0.18, w_punch_low: 0.30, w_kick_high: 0.06, w_sweep: 0.46, jump_in: 0.02, air_kick_p: 0.50, retreat: 0.10, standoff: 56.0, think_scale: 0.95 },
+        .MuayThai => StyleAi { w_punch_high: 0.30, w_punch_low: 0.08, w_kick_high: 0.42, w_sweep: 0.20, jump_in: 0.10, air_kick_p: 0.80, retreat: 0.18, standoff: 78.0, think_scale: 0.85 },
+        .Kyokushin => StyleAi { w_punch_high: 0.34, w_punch_low: 0.16, w_kick_high: 0.26, w_sweep: 0.24, jump_in: 0.06, air_kick_p: 0.70, retreat: 0.15, standoff: 70.0, think_scale: 0.85 },
+        .Grandmaster => StyleAi { w_punch_high: 0.26, w_punch_low: 0.12, w_kick_high: 0.32, w_sweep: 0.30, jump_in: 0.24, air_kick_p: 0.80, retreat: 0.30, standoff: 70.0, think_scale: 0.85 },
+    }
+}
+
+pub fn style_name(s: Style) -> str {
+    match s {
+        .Karate => "KARATE",
+        .Capoeira => "CAPOEIRA",
+        .Boxer => "BOXING",
+        .Wushu => "KUNG FU",
+        .Shinobi => "SHINOBI",
+        .Taekwondo => "TAEKWONDO",
+        .Grappler => "JIU-JITSU",
+        .MuayThai => "MUAY THAI",
+        .Kyokushin => "KYOKUSHIN",
+        .Grandmaster => "GRANDMASTER",
+    }
+}
+
+pub struct RankDef {
+    pub belt: str
+    pub dan: str
+    pub opponent: str
+    pub stage_name: str
+    pub stage: u32
+    pub think_ms: f32
+    pub block: f32
+    pub attack: f32
+    pub skill: f32
+    pub style: Style
+    pub size: f32
+    pub gi: str
+    pub gi_dark: str
+    pub skin: str
+    pub sash: str
+    pub glove: str
+    pub hair: str
+}
+
+pub fn rank_def(i: u64) -> RankDef {
+    match i {
+        0u64 => RankDef { belt: "WHITE BELT", dan: "1ST DAN", opponent: "KENJI", stage_name: "The Old Dojo", stage: 0u32, think_ms: 540.0, block: 0.08, attack: 0.42, skill: 0.15, style: Style.Karate, size: 1.0, gi: "#f3efe4", gi_dark: "#c7c0ae", skin: "#d9a273", sash: "#d8383c", glove: "#d9a273", hair: "#1a1420" },
+        1u64 => RankDef { belt: "YELLOW BELT", dan: "2ND DAN", opponent: "SORA", stage_name: "Sunset Torii", stage: 1u32, think_ms: 480.0, block: 0.12, attack: 0.48, skill: 0.25, style: Style.Capoeira, size: 0.98, gi: "#25a18e", gi_dark: "#14655a", skin: "#c89670", sash: "#f2c94c", glove: "#c89670", hair: "#1a1420" },
+        2u64 => RankDef { belt: "ORANGE BELT", dan: "3RD DAN", opponent: "TAKE", stage_name: "Bamboo Grove", stage: 2u32, think_ms: 430.0, block: 0.16, attack: 0.52, skill: 0.34, style: Style.Boxer, size: 0.82, gi: "#3b82c4", gi_dark: "#245a8c", skin: "#e0ac80", sash: "#f2994a", glove: "#e04848", hair: "#241a12" },
+        3u64 => RankDef { belt: "GREEN BELT", dan: "4TH DAN", opponent: "KAZE", stage_name: "Mountain Shrine", stage: 3u32, think_ms: 380.0, block: 0.20, attack: 0.56, skill: 0.43, style: Style.Wushu, size: 1.0, gi: "#c0392b", gi_dark: "#7c2118", skin: "#d9a273", sash: "#f4e3b2", glove: "#f4e3b2", hair: "#141218" },
+        4u64 => RankDef { belt: "BLUE BELT", dan: "5TH DAN", opponent: "MIST", stage_name: "Moonlit Castle", stage: 4u32, think_ms: 330.0, block: 0.24, attack: 0.60, skill: 0.52, style: Style.Shinobi, size: 0.96, gi: "#6c5b9a", gi_dark: "#443a63", skin: "#c89670", sash: "#4a8ff0", glove: "#c89670", hair: "#141218" },
+        5u64 => RankDef { belt: "PURPLE BELT", dan: "6TH DAN", opponent: "YORU", stage_name: "Cherry Blossom Yard", stage: 5u32, think_ms: 290.0, block: 0.28, attack: 0.64, skill: 0.60, style: Style.Taekwondo, size: 1.02, gi: "#e9edf5", gi_dark: "#b6c0d6", skin: "#d9a273", sash: "#2e6fe0", glove: "#d9a273", hair: "#1a1420" },
+        6u64 => RankDef { belt: "BROWN BELT", dan: "7TH DAN", opponent: "TETSU", stage_name: "Storm Pier", stage: 6u32, think_ms: 250.0, block: 0.32, attack: 0.68, skill: 0.68, style: Style.Grappler, size: 1.26, gi: "#8d99ae", gi_dark: "#5b667c", skin: "#b07a52", sash: "#9c6b3f", glove: "#b07a52", hair: "#b07a52" },
+        7u64 => RankDef { belt: "RED BELT", dan: "8TH DAN", opponent: "ONI", stage_name: "Lava Fortress", stage: 7u32, think_ms: 220.0, block: 0.36, attack: 0.72, skill: 0.76, style: Style.MuayThai, size: 1.06, gi: "#b23a2e", gi_dark: "#74221a", skin: "#c89670", sash: "#ffb03a", glove: "#efe6d0", hair: "#141218" },
+        8u64 => RankDef { belt: "BLACK BELT", dan: "9TH DAN", opponent: "KURO", stage_name: "Snow Temple", stage: 8u32, think_ms: 190.0, block: 0.40, attack: 0.76, skill: 0.84, style: Style.Kyokushin, size: 1.12, gi: "#2f5d43", gi_dark: "#1c3a2a", skin: "#b07a52", sash: "#ffd24a", glove: "#b07a52", hair: "#b07a52" },
+        _ => RankDef { belt: "10TH DAN", dan: "10TH DAN", opponent: "THE MASTER", stage_name: "The Summit", stage: 9u32, think_ms: 160.0, block: 0.44, attack: 0.80, skill: 0.93, style: Style.Grandmaster, size: 1.0, gi: "#efe6d0", gi_dark: "#c2b48f", skin: "#d9a273", sash: "#ffd24a", glove: "#d9a273", hair: "#f2efe6" },
+    }
+}
+
+pub fn belt_color(i: u64) -> str {
+    match i {
+        0u64 => "#efe9da",
+        1u64 => "#f2c94c",
+        2u64 => "#f2994a",
+        3u64 => "#54c06a",
+        4u64 => "#4a8ff0",
+        5u64 => "#9b6ef3",
+        6u64 => "#9c6b3f",
+        7u64 => "#e04848",
+        8u64 => "#4a4a5e",
+        _ => "#ffd24a",
+    }
+}

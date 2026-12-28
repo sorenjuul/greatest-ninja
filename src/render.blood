@@ -1,0 +1,1356 @@
+namespace gn
+
+fn hash01(i: u64) -> f32 {
+    let x = i + 0x9e3779b97f4a7c15u64
+    x ^= x >> 30u64
+    x ^= x << 27u64
+    x ^= x >> 31u64
+    (x >> 40u64).to_f32() / 16777216.0
+}
+
+fn disc(mut c: web.Canvas2d, x: f32, y: f32, r: f32, color: str) {
+    c.fill_style(color)
+    c.begin_path()
+    c.arc(x, y, r, 0.0, 6.283185, false)
+    c.fill()
+}
+
+fn oval(mut c: web.Canvas2d, x: f32, y: f32, rx: f32, ry: f32, color: str) {
+    c.fill_style(color)
+    c.begin_path()
+    c.ellipse(x, y, rx, ry, 0.0, 0.0, 6.283185, false)
+    c.fill()
+}
+
+fn rect(mut c: web.Canvas2d, x: f32, y: f32, w: f32, h: f32, color: str) {
+    c.fill_style(color)
+    c.fill_rect(x, y, w, h)
+}
+
+fn rrect(mut c: web.Canvas2d, x: f32, y: f32, w: f32, h: f32, r: f32, color: str) {
+    c.fill_style(color)
+    c.begin_path()
+    c.round_rect(x, y, w, h, r)
+    c.fill()
+}
+
+fn poly(mut c: web.Canvas2d, pts: [f32], color: str) {
+    c.fill_style(color)
+    c.begin_path()
+    let n = pts.len() / 2u64
+    for i in 0..n {
+        let px = pts[i * 2u64]
+        let py = pts[i * 2u64 + 1u64]
+        if i == 0u64 { c.move_to(px, py) } else { c.line_to(px, py) }
+    }
+    c.close_path()
+    c.fill()
+}
+
+fn line(mut c: web.Canvas2d, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, color: str) {
+    c.stroke_style(color)
+    c.line_width(w)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(x1, y1)
+    c.line_to(x2, y2)
+    c.stroke()
+}
+
+fn limb(mut c: web.Canvas2d, x1: f32, y1: f32, x2: f32, y2: f32, bend: f32, w: f32, color: str) {
+    let mx = (x1 + x2) * 0.5 + bend
+    let my = (y1 + y2) * 0.5
+    c.stroke_style(color)
+    c.line_width(w)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(x1, y1)
+    c.line_to(mx, my)
+    c.line_to(x2, y2)
+    c.stroke()
+}
+
+fn text(mut c: web.Canvas2d, s: str, x: f32, y: f32, px: u32, color: str, align: u8) {
+    c.font("${px}px 'Press Start 2P', monospace")
+    c.text_align(align)
+    c.fill_style(color)
+    c.fill_text(s, x, y)
+}
+
+fn text_outlined(mut c: web.Canvas2d, s: str, x: f32, y: f32, px: u32, color: str, align: u8, outline: str) {
+    c.font("${px}px 'Press Start 2P', monospace")
+    c.text_align(align)
+    c.line_join(1u8)
+    c.line_width((px / 4u32).to_f32())
+    c.stroke_style(outline)
+    c.stroke_text(s, x, y)
+    c.fill_style(color)
+    c.fill_text(s, x, y)
+}
+
+fn floor_grad(mut c: web.Canvas2d, top: str, bot: str) {
+    c.linear_grad_fill(0.0, GROUND_Y, 0.0, STAGE_H, top, bot)
+    c.fill_rect(0.0, GROUND_Y, STAGE_W, STAGE_H - GROUND_Y)
+}
+
+pub fn render_frame(g: Game, mut cmds: web.Cmds<Msg>) {
+    let c = web.Canvas2d.new()
+    c.size(g.vw, g.vh, g.dpr)
+    c.fill_style("#05040a")
+    c.fill_rect(0.0, 0.0, g.vw, g.vh)
+    let sx = g.vw / STAGE_W
+    let sy = g.vh / STAGE_H
+    let scale = if sx < sy { sx } else { sy }
+    let ox = (g.vw - STAGE_W * scale) * 0.5
+    let bias = if g.vh > g.vw * 1.15 { 0.26 } else { 0.5 }
+    let oy = (g.vh - STAGE_H * scale) * bias
+    c.save()
+    c.translate(ox, oy)
+    c.scale(scale, scale)
+
+    let shx: f32 = 0.0
+    let shy: f32 = 0.0
+    if g.shake_t > 0.0 {
+        let k = g.shake_mag * (g.shake_t / 260.0)
+        shx = std.f32.sin(g.time * 0.09) * k
+        shy = std.f32.cos(g.time * 0.11) * k * 0.6
+    }
+    c.save()
+    c.translate(shx, shy)
+    draw_stage(mut c, g.stage, g.time)
+    draw_shadows(mut c, g)
+    draw_fighter(mut c, g.p, player_look(g), g.time)
+    draw_fighter(mut c, g.o, opponent_look(g), g.time)
+    draw_fx(mut c, g)
+    c.restore()
+
+    if g.phase != Phase.Title {
+        draw_hud(mut c, g)
+    }
+    draw_phase_overlay(mut c, g)
+    draw_vignette(mut c)
+    c.restore()
+    cmds.canvas2d_owned("#game", c.to_vec())
+}
+
+fn draw_stage(mut c: web.Canvas2d, stage: u32, t: f32) {
+    if stage == 0u32 { stage_dojo(mut c, t) }
+    else if stage == 1u32 { stage_torii(mut c, t) }
+    else if stage == 2u32 { stage_bamboo(mut c, t) }
+    else if stage == 3u32 { stage_mountain(mut c, t) }
+    else if stage == 4u32 { stage_castle(mut c, t) }
+    else if stage == 5u32 { stage_cherry(mut c, t) }
+    else if stage == 6u32 { stage_pier(mut c, t) }
+    else if stage == 7u32 { stage_lava(mut c, t) }
+    else if stage == 8u32 { stage_snow(mut c, t) }
+    else { stage_summit(mut c, t) }
+}
+
+fn draw_lantern(mut c: web.Canvas2d, x: f32, y: f32, t: f32) {
+    let pulse = 1.0 + 0.08 * std.f32.sin(t * 0.004 + x * 0.1)
+    c.radial_grad_fill(x, y, 4.0, x, y, 74.0 * pulse, "rgba(255,180,90,0.45)", "rgba(255,180,90,0.0)")
+    c.fill_rect(x - 80.0, y - 80.0, 160.0, 160.0)
+    rect(mut c, x - 2.0, 0.0, 4.0, y - 16.0, "#1a0f0a")
+    rrect(mut c, x - 16.0, y - 18.0, 32.0, 38.0, 10.0, "#e8892f")
+    rect(mut c, x - 12.0, y - 21.0, 24.0, 5.0, "#2a1a10")
+    rect(mut c, x - 12.0, y + 18.0, 24.0, 5.0, "#2a1a10")
+}
+
+fn stage_dojo(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#3b2416", "#6b4322")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    let xs: [f32; 3] = [86.0, 366.0, 646.0]
+    for k in 0..3u64 {
+        let x = xs[k]
+        rect(mut c, x, 74.0, 228.0, 262.0, "#efe3c2")
+        let i = 0u64
+        while i < 4u64 {
+            rect(mut c, x + 45.0 * (i.to_f32() + 1.0) - 2.0, 74.0, 4.0, 262.0, "#2a1a10")
+            rect(mut c, x, 74.0 + 52.0 * (i.to_f32() + 1.0) - 2.0, 228.0, 4.0, "#2a1a10")
+            i += 1u64
+        }
+        c.stroke_style("#2a1a10")
+        c.line_width(6.0)
+        c.stroke_rect(x, 74.0, 228.0, 262.0)
+    }
+    rect(mut c, 22.0, 0.0, 34.0, GROUND_Y, "#5c2418")
+    rect(mut c, 344.0, 0.0, 22.0, GROUND_Y, "#5c2418")
+    rect(mut c, 594.0, 0.0, 22.0, GROUND_Y, "#5c2418")
+    rect(mut c, 904.0, 0.0, 34.0, GROUND_Y, "#5c2418")
+    rect(mut c, 0.0, 0.0, STAGE_W, 36.0, "#3a160f")
+    rect(mut c, 442.0, 60.0, 76.0, 190.0, "#f4ecd6")
+    rect(mut c, 432.0, 54.0, 96.0, 10.0, "#2a1a10")
+    rect(mut c, 432.0, 246.0, 96.0, 10.0, "#2a1a10")
+    rect(mut c, 466.0, 92.0, 28.0, 5.0, "#22160f")
+    rect(mut c, 478.0, 92.0, 5.0, 58.0, "#22160f")
+    rect(mut c, 460.0, 128.0, 40.0, 5.0, "#22160f")
+    rect(mut c, 466.0, 152.0, 28.0, 5.0, "#22160f")
+    rect(mut c, 478.0, 152.0, 5.0, 46.0, "#22160f")
+    rect(mut c, 462.0, 178.0, 36.0, 5.0, "#22160f")
+    disc(mut c, 480.0, 220.0, 10.0, "#b02a2a")
+    draw_lantern(mut c, 190.0, 96.0, t)
+    draw_lantern(mut c, 770.0, 96.0, t)
+    floor_grad(mut c, "#3a2114", "#1a0e08")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 8.0, "#8a2a22")
+    rect(mut c, 0.0, GROUND_Y + 8.0, STAGE_W, 4.0, "#2a1710")
+    for k in 0..4u64 {
+        rect(mut c, 0.0, GROUND_Y + 22.0 + 16.0 * k.to_f32(), STAGE_W, 2.0, "rgba(0,0,0,0.35)")
+    }
+    rect(mut c, 120.0, GROUND_Y + 14.0, 720.0, 5.0, "rgba(255,200,140,0.12)")
+}
+
+fn stage_torii(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#2a1b52", "#ff8a4a")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    c.radial_grad_fill(640.0, 296.0, 40.0, 640.0, 296.0, 260.0, "rgba(255,220,150,0.55)", "rgba(255,138,74,0.0)")
+    c.fill_rect(380.0, 36.0, 520.0, 520.0)
+    disc(mut c, 640.0, 296.0, 96.0, "#ffd98a")
+    rrect(mut c, 80.0 + std.f32.sin(t * 0.0002) * 20.0, 120.0, 180.0, 16.0, 8.0, "rgba(255,160,120,0.35)")
+    rrect(mut c, 520.0 - std.f32.sin(t * 0.00017) * 24.0, 170.0, 240.0, 14.0, 7.0, "rgba(255,170,130,0.28)")
+    rrect(mut c, 250.0 + std.f32.sin(t * 0.00024) * 16.0, 240.0, 140.0, 12.0, 6.0, "rgba(255,150,120,0.25)")
+    poly(mut c, [0.0, 456.0, 0.0, 380.0, 160.0, 330.0, 330.0, 390.0, 520.0, 350.0, 720.0, 396.0, 960.0, 340.0, 960.0, 456.0], "#3a1f4a")
+    rect(mut c, 0.0, 396.0, STAGE_W, 60.0, "#241435")
+    for k in 0..4u64 {
+        let w = 70.0 - 14.0 * k.to_f32() + std.f32.sin(t * 0.002 + k.to_f32()) * 8.0
+        rect(mut c, 640.0 - w * 0.5, 404.0 + 12.0 * k.to_f32(), w, 4.0, "rgba(255,170,100,0.6)")
+    }
+    rect(mut c, 96.0, 150.0, 26.0, 306.0, "#7a1d1c")
+    rect(mut c, 300.0, 150.0, 26.0, 306.0, "#7a1d1c")
+    rect(mut c, 62.0, 132.0, 298.0, 26.0, "#8a2220")
+    rect(mut c, 82.0, 112.0, 258.0, 20.0, "#a32a26")
+    rect(mut c, 56.0, 112.0, 22.0, 30.0, "#5c1514")
+    rect(mut c, 348.0, 112.0, 22.0, 30.0, "#5c1514")
+    rect(mut c, 104.0, 200.0, 214.0, 18.0, "#7a1d1c")
+    rect(mut c, 196.0, 150.0, 30.0, 56.0, "#3a1010")
+    floor_grad(mut c, "#1c1230", "#0d0818")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 3.0, "#ff9a5a")
+    for k in 0..14u64 {
+        let gx = 20.0 + 68.0 * k.to_f32() + hash01(k + 50u64) * 30.0
+        let hgt = 8.0 + hash01(k + 70u64) * 12.0
+        poly(mut c, [gx, GROUND_Y, gx + 4.0, GROUND_Y - hgt, gx + 8.0, GROUND_Y], "#2a2040")
+    }
+}
+
+fn stage_bamboo(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#0d2a1e", "#5a9a52")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    rect(mut c, 0.0, 300.0, STAGE_W, 70.0, "rgba(190,230,190,0.12)")
+    rect(mut c, 0.0, 360.0, STAGE_W, 50.0, "rgba(190,230,190,0.10)")
+    for k in 0..9u64 {
+        let bx = 40.0 + 105.0 * k.to_f32() + hash01(k + 5u64) * 40.0
+        let sway = std.f32.sin(t * 0.0007 + k.to_f32()) * 4.0
+        rect(mut c, bx + sway, 120.0, 8.0, 336.0, "rgba(90,150,95,0.45)")
+    }
+    for k in 0..6u64 {
+        let bx = 70.0 + 160.0 * k.to_f32() + hash01(k + 21u64) * 46.0
+        let w = 16.0 + hash01(k + 33u64) * 8.0
+        let sway = std.f32.sin(t * 0.0009 + k.to_f32() * 1.3) * 6.0
+        let col = if k % 2u64 == 0u64 { "#3f8a44" } else { "#2f6b3a" }
+        rrect(mut c, bx + sway, 70.0, w, 386.0, 6.0, col)
+        let ny: f32 = 100.0
+        while ny < 440.0 {
+            rect(mut c, bx + sway - 2.0, ny, w + 4.0, 4.0, "rgba(20,50,25,0.55)")
+            rect(mut c, bx + sway - 2.0, ny + 4.0, w + 4.0, 2.0, "rgba(150,220,140,0.35)")
+            ny += 56.0
+        }
+        let li = 0u64
+        while li < 4u64 {
+            let lx = bx + sway + (if li % 2u64 == 0u64 { w } else { 0.0 })
+            let ly = 110.0 + 64.0 * li.to_f32()
+            let dir = if li % 2u64 == 0u64 { 1.0 } else { -1.0 }
+            poly(mut c, [lx, ly, lx + dir * 34.0, ly - 12.0, lx + dir * 6.0, ly - 16.0], "rgba(70,140,75,0.9)")
+            li += 1u64
+        }
+    }
+    floor_grad(mut c, "#1e3a22", "#0d1c10")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 4.0, "#7fc06a")
+    rect(mut c, 60.0, GROUND_Y + 30.0, 840.0, 6.0, "rgba(190,220,160,0.15)")
+    rrect(mut c, -10.0, 0.0, 34.0, 456.0, 8.0, "#16301c")
+    rrect(mut c, 936.0, 0.0, 34.0, 456.0, 8.0, "#16301c")
+}
+
+fn stage_mountain(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#6fa8dc", "#e8f2fb")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    rrect(mut c, 110.0 + std.f32.sin(t * 0.0002) * 14.0, 96.0, 170.0, 22.0, 11.0, "rgba(255,255,255,0.75)")
+    rrect(mut c, 150.0 + std.f32.sin(t * 0.0002) * 14.0, 80.0, 90.0, 22.0, 11.0, "rgba(255,255,255,0.75)")
+    rrect(mut c, 620.0 - std.f32.sin(t * 0.00016) * 18.0, 140.0, 210.0, 20.0, 10.0, "rgba(255,255,255,0.6)")
+    poly(mut c, [0.0, 456.0, 0.0, 330.0, 180.0, 190.0, 300.0, 320.0, 430.0, 150.0, 600.0, 330.0, 760.0, 210.0, 960.0, 350.0, 960.0, 456.0], "#7f9cc0")
+    poly(mut c, [180.0, 190.0, 140.0, 250.0, 168.0, 238.0, 188.0, 254.0, 214.0, 236.0, 236.0, 250.0], "#f4f9ff")
+    poly(mut c, [430.0, 150.0, 380.0, 226.0, 410.0, 212.0, 434.0, 232.0, 462.0, 210.0, 486.0, 228.0], "#f4f9ff")
+    poly(mut c, [760.0, 210.0, 720.0, 268.0, 744.0, 258.0, 764.0, 272.0, 790.0, 254.0, 806.0, 268.0], "#f4f9ff")
+    rect(mut c, 792.0, 300.0, 90.0, 156.0, "#3c2a3f")
+    poly(mut c, [760.0, 300.0, 914.0, 300.0, 884.0, 268.0, 790.0, 268.0], "#2a1c2c")
+    rect(mut c, 812.0, 236.0, 50.0, 34.0, "#3c2a3f")
+    poly(mut c, [788.0, 236.0, 886.0, 236.0, 862.0, 208.0, 812.0, 208.0], "#2a1c2c")
+    rect(mut c, 832.0, 168.0, 10.0, 40.0, "#2a1c2c")
+    rect(mut c, 820.0, 338.0, 14.0, 20.0, "#ffd27a")
+    rect(mut c, 846.0, 338.0, 14.0, 20.0, "#ffd27a")
+    for k in 0..3u64 {
+        let px = 60.0 + 48.0 * k.to_f32()
+        let py = 350.0 + 10.0 * k.to_f32()
+        rect(mut c, px + 18.0, py + 26.0, 10.0, 80.0, "#3a2c22")
+        poly(mut c, [px, py + 44.0, px + 23.0, py - 20.0, px + 46.0, py + 44.0], "#2a4a3a")
+        poly(mut c, [px + 6.0, py + 10.0, px + 23.0, py - 40.0, px + 40.0, py + 10.0], "#2f5442")
+    }
+    rect(mut c, 250.0, 396.0, 10.0, 60.0, "#8a94a0")
+    rect(mut c, 236.0, 378.0, 38.0, 20.0, "#9aa4b0")
+    rect(mut c, 244.0, 360.0, 22.0, 20.0, "#b8c2cc")
+    floor_grad(mut c, "#8b9a8c", "#4f5c55")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 4.0, "#cfd8cc")
+    for k in 0..5u64 {
+        rect(mut c, 40.0 + 190.0 * k.to_f32(), GROUND_Y + 20.0 + 6.0 * hash01(k), 90.0, 4.0, "rgba(60,70,62,0.4)")
+    }
+}
+
+fn stage_castle(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#060a1c", "#1d2c5a")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    let i = 0u64
+    while i < 60u64 {
+        let stx = hash01(i + 1u64) * STAGE_W
+        let sty = hash01(i + 101u64) * 300.0
+        let tw = 0.35 + 0.35 * std.f32.sin(t * 0.002 + i.to_f32())
+        disc(mut c, stx, sty, 1.4 + hash01(i + 201u64) * 1.2, "rgba(220,230,255,${tw})")
+        i += 1u64
+    }
+    c.radial_grad_fill(210.0, 120.0, 30.0, 210.0, 120.0, 190.0, "rgba(240,236,200,0.35)", "rgba(240,236,200,0.0)")
+    c.fill_rect(20.0, 0.0, 400.0, 320.0)
+    disc(mut c, 210.0, 120.0, 62.0, "#f4f0d8")
+    disc(mut c, 190.0, 104.0, 10.0, "rgba(200,196,170,0.5)")
+    disc(mut c, 232.0, 138.0, 14.0, "rgba(200,196,170,0.45)")
+    let cx = 660.0
+    rect(mut c, cx - 110.0, 300.0, 220.0, 156.0, "#10142e")
+    poly(mut c, [cx - 150.0, 300.0, cx + 150.0, 300.0, cx + 110.0, 260.0, cx - 110.0, 260.0], "#0b0f26")
+    rect(mut c, cx - 76.0, 220.0, 152.0, 42.0, "#10142e")
+    poly(mut c, [cx - 112.0, 220.0, cx + 112.0, 220.0, cx + 80.0, 186.0, cx - 80.0, 186.0], "#0b0f26")
+    rect(mut c, cx - 44.0, 150.0, 88.0, 38.0, "#10142e")
+    poly(mut c, [cx - 72.0, 150.0, cx + 72.0, 150.0, cx + 44.0, 120.0, cx - 44.0, 120.0], "#0b0f26")
+    rect(mut c, cx - 3.0, 96.0, 6.0, 26.0, "#0b0f26")
+    let wi = 0u64
+    while wi < 6u64 {
+        let wx = cx - 92.0 + 38.0 * wi.to_f32()
+        let flick = 0.7 + 0.3 * std.f32.sin(t * 0.005 + wi.to_f32() * 2.0)
+        rect(mut c, wx, 330.0, 12.0, 18.0, "rgba(255,200,110,${flick})")
+        wi += 1u64
+    }
+    rect(mut c, cx - 14.0, 238.0, 28.0, 24.0, "#ffd27a")
+    rect(mut c, 0.0, 400.0, STAGE_W, 50.0, "rgba(150,170,220,0.10)")
+    floor_grad(mut c, "#101a38", "#070b1c")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 3.0, "rgba(120,150,220,0.6)")
+    let tx = 0u64
+    while tx < 8u64 {
+        rect(mut c, 20.0 + 122.0 * tx.to_f32(), GROUND_Y + 16.0, 90.0, 3.0, "rgba(120,150,220,0.15)")
+        tx += 1u64
+    }
+}
+
+fn cherry_tree(mut c: web.Canvas2d, x: f32, y: f32, s: f32, t: f32) {
+    poly(mut c, [x - 14.0 * s, y, x - 7.0 * s, y - 150.0 * s, x + 4.0 * s, y - 250.0 * s, x + 16.0 * s, y - 150.0 * s, x + 18.0 * s, y], "#3a2230")
+    c.stroke_style("#3a2230")
+    c.line_width(9.0 * s)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(x, y - 190.0 * s)
+    c.line_to(x - 70.0 * s, y - 250.0 * s)
+    c.move_to(x + 4.0 * s, y - 210.0 * s)
+    c.line_to(x + 74.0 * s, y - 262.0 * s)
+    c.stroke()
+    let sway = std.f32.sin(t * 0.0012 + x) * 4.0
+    let cols: [str; 3] = ["#ffc2d4", "#ff9ab8", "#ffe0ea"]
+    let i = 0u64
+    while i < 14u64 {
+        let a = i.to_f32() * 0.785
+        let r = 40.0 + 58.0 * hash01(i + 3u64)
+        let bx = x + std.f32.cos(a) * r * 1.25 * s + sway
+        let by = y - 250.0 * s + std.f32.sin(a) * r * 0.62 * s - 20.0
+        disc(mut c, bx, by, (20.0 + 18.0 * hash01(i + 9u64)) * s, cols[i % 3u64])
+        i += 1u64
+    }
+}
+
+fn stage_cherry(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#55345f", "#f2a0b4")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    poly(mut c, [0.0, 456.0, 0.0, 360.0, 200.0, 310.0, 420.0, 372.0, 640.0, 320.0, 840.0, 366.0, 960.0, 336.0, 960.0, 456.0], "#6a3f68")
+    let fx = 0u64
+    while fx < 24u64 {
+        rect(mut c, 8.0 + 41.0 * fx.to_f32(), 348.0, 14.0, 108.0, "#5a3a34")
+        fx += 1u64
+    }
+    rect(mut c, 0.0, 372.0, STAGE_W, 10.0, "#6e483e")
+    rect(mut c, 0.0, 416.0, STAGE_W, 10.0, "#5a3a34")
+    cherry_tree(mut c, 130.0, 446.0, 1.0, t)
+    cherry_tree(mut c, 840.0, 446.0, 1.15, t)
+    floor_grad(mut c, "#caa084", "#7c5a48")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 3.0, "#ffd6e0")
+    rect(mut c, 300.0, GROUND_Y + 26.0, 360.0, 5.0, "rgba(90,60,50,0.25)")
+    let i = 0u64
+    while i < 26u64 {
+        let px = (hash01(i + 11u64) * 1020.0 + t * 0.035 * (0.5 + hash01(i + 55u64))) % 1020.0 - 30.0
+        let py = (hash01(i + 77u64) * 560.0 + t * 0.05 * (0.5 + hash01(i + 99u64))) % 560.0 - 10.0
+        let wob = std.f32.sin(t * 0.002 + i.to_f32()) * 10.0
+        oval(mut c, px + wob, py, 4.5, 2.4, "rgba(255,196,214,0.85)")
+        i += 1u64
+    }
+}
+
+fn stage_pier(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#0b1620", "#2c4854")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    let cols: [str; 3] = ["rgba(10,20,28,0.8)", "rgba(20,36,46,0.7)", "rgba(40,64,76,0.5)"]
+    let i = 0u64
+    while i < 8u64 {
+        let cw = 180.0 + 120.0 * hash01(i + 3u64)
+        let cx = (hash01(i + 31u64) * 1200.0 + t * 0.012 * (1.0 + hash01(i + 5u64))) % 1200.0 - 140.0
+        let cy = 30.0 + hash01(i + 17u64) * 150.0
+        rrect(mut c, cx, cy, cw, 36.0, 18.0, cols[i % 3u64])
+        i += 1u64
+    }
+    rect(mut c, 0.0, 330.0, STAGE_W, 126.0, "#17303c")
+    let w = 0u64
+    while w < 10u64 {
+        let wy = 340.0 + 11.0 * w.to_f32()
+        let wx = ((w.to_f32() * 137.0 + t * 0.02 * (1.0 + w.to_f32() * 0.2)) % 1000.0) - 20.0
+        rect(mut c, wx, wy, 120.0, 3.0, "rgba(120,180,196,0.35)")
+        w += 1u64
+    }
+    if std.f32.sin(t * 0.0013) > 0.985 {
+        rect(mut c, 0.0, 0.0, STAGE_W, GROUND_Y, "rgba(200,225,255,0.18)")
+        poly(mut c, [520.0, 0.0, 548.0, 0.0, 530.0, 110.0, 562.0, 110.0, 520.0, 240.0, 540.0, 130.0, 510.0, 130.0], "rgba(230,240,255,0.9)")
+    }
+    floor_grad(mut c, "#3a2c20", "#1a130d")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 10.0, "#6a5440")
+    rect(mut c, 0.0, GROUND_Y + 10.0, STAGE_W, 4.0, "#241a12")
+    let p = 0u64
+    while p < 6u64 {
+        let px = 60.0 + 170.0 * p.to_f32()
+        rect(mut c, px, GROUND_Y - 24.0, 16.0, 60.0, "#2a2018")
+        rect(mut c, px, GROUND_Y - 26.0, 16.0, 5.0, "#54402c")
+        p += 1u64
+    }
+    let r = 0u64
+    while r < 70u64 {
+        let rx = (hash01(r + 7u64) * 1100.0 + t * 0.7) % 1100.0 - 70.0
+        let ry = (hash01(r + 41u64) * 640.0 + t * 1.15) % 640.0 - 20.0
+        line(mut c, rx, ry, rx - 9.0, ry + 28.0, 1.6, "rgba(170,205,220,0.32)")
+        r += 1u64
+    }
+}
+
+fn stage_lava(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#170607", "#7c1f12")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    let i = 0u64
+    while i < 6u64 {
+        let sx = 320.0 + 30.0 * i.to_f32() + std.f32.sin(t * 0.0006 + i.to_f32()) * 30.0
+        let sy = 40.0 + 22.0 * i.to_f32() + std.f32.sin(t * 0.0008 + i.to_f32() * 1.7) * 10.0
+        disc(mut c, sx, sy, 46.0 + 8.0 * hash01(i + 3u64), "rgba(20,8,8,0.55)")
+        i += 1u64
+    }
+    poly(mut c, [0.0, 456.0, 0.0, 400.0, 300.0, 250.0, 420.0, 150.0, 470.0, 138.0, 520.0, 150.0, 640.0, 250.0, 960.0, 392.0, 960.0, 456.0], "#230b0b")
+    c.radial_grad_fill(470.0, 140.0, 6.0, 470.0, 140.0, 120.0, "rgba(255,150,50,0.85)", "rgba(255,90,20,0.0)")
+    c.fill_rect(340.0, 10.0, 260.0, 260.0)
+    oval(mut c, 470.0, 142.0, 34.0, 9.0, "#ffb03a")
+    c.stroke_style("#ff7a22")
+    c.line_width(7.0)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(470.0, 146.0)
+    c.line_to(486.0, 220.0)
+    c.line_to(462.0, 290.0)
+    c.line_to(488.0, 360.0)
+    c.line_to(470.0, 456.0)
+    c.stroke()
+    rect(mut c, 0.0, 420.0, STAGE_W, 40.0, "#b8301a")
+    let b = 0u64
+    while b < 12u64 {
+        let bx = (hash01(b + 13u64) * 960.0 + t * 0.02) % 960.0
+        oval(mut c, bx, 430.0 + 8.0 * hash01(b + 7u64), 26.0, 5.0, "rgba(255,190,80,0.75)")
+        b += 1u64
+    }
+    poly(mut c, [60.0, 456.0, 96.0, 360.0, 130.0, 456.0], "#160808")
+    poly(mut c, [840.0, 456.0, 890.0, 330.0, 930.0, 456.0], "#160808")
+    floor_grad(mut c, "#2a1010", "#120707")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 4.0, "#ff6a26")
+    c.stroke_style("rgba(255,110,40,0.6)")
+    c.line_width(2.5)
+    c.begin_path()
+    c.move_to(120.0, GROUND_Y + 18.0)
+    c.line_to(210.0, GROUND_Y + 30.0)
+    c.line_to(300.0, GROUND_Y + 22.0)
+    c.move_to(620.0, GROUND_Y + 16.0)
+    c.line_to(720.0, GROUND_Y + 34.0)
+    c.line_to(820.0, GROUND_Y + 24.0)
+    c.stroke()
+    let e = 0u64
+    while e < 30u64 {
+        let ex = hash01(e + 3u64) * 960.0 + std.f32.sin(t * 0.002 + e.to_f32()) * 14.0
+        let ey = 560.0 - ((hash01(e + 23u64) * 560.0 + t * 0.06 * (0.5 + hash01(e + 47u64))) % 560.0)
+        disc(mut c, ex, ey, 1.6 + hash01(e + 61u64) * 1.6, "rgba(255,160,60,0.85)")
+        e += 1u64
+    }
+}
+
+fn stage_snow(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#28375a", "#a9bfd8")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    poly(mut c, [0.0, 456.0, 0.0, 330.0, 200.0, 210.0, 380.0, 340.0, 560.0, 190.0, 760.0, 330.0, 960.0, 240.0, 960.0, 456.0], "#8fa6c4")
+    poly(mut c, [200.0, 210.0, 150.0, 270.0, 184.0, 258.0, 208.0, 276.0, 240.0, 256.0, 262.0, 270.0], "#e8f0fb")
+    poly(mut c, [560.0, 190.0, 512.0, 254.0, 544.0, 242.0, 568.0, 262.0, 596.0, 240.0, 618.0, 256.0], "#e8f0fb")
+    rect(mut c, 760.0, 300.0, 150.0, 156.0, "#2b3048")
+    poly(mut c, [730.0, 300.0, 950.0, 300.0, 900.0, 250.0, 780.0, 250.0], "#1d2136")
+    poly(mut c, [772.0, 254.0, 908.0, 254.0, 890.0, 238.0, 790.0, 238.0], "#e8f0fb")
+    rect(mut c, 800.0, 340.0, 16.0, 60.0, "#7a2a2a")
+    rect(mut c, 854.0, 340.0, 16.0, 60.0, "#7a2a2a")
+    rect(mut c, 816.0, 300.0, 38.0, 40.0, "#151a2c")
+    c.stroke_style("#1e2236")
+    c.line_width(8.0)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(120.0, 440.0)
+    c.line_to(128.0, 300.0)
+    c.line_to(90.0, 240.0)
+    c.move_to(128.0, 300.0)
+    c.line_to(176.0, 236.0)
+    c.move_to(124.0, 350.0)
+    c.line_to(70.0, 320.0)
+    c.stroke()
+    floor_grad(mut c, "#e9f0f8", "#b6c7dc")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 4.0, "#ffffff")
+    oval(mut c, 200.0, GROUND_Y + 30.0, 110.0, 8.0, "rgba(150,175,205,0.35)")
+    oval(mut c, 760.0, GROUND_Y + 44.0, 130.0, 9.0, "rgba(150,175,205,0.3)")
+    let i = 0u64
+    while i < 64u64 {
+        let sx = (hash01(i + 5u64) * 980.0 + std.f32.sin(t * 0.0012 + i.to_f32()) * 20.0 + t * 0.008) % 980.0
+        let sy = (hash01(i + 37u64) * 560.0 + t * 0.045 * (0.6 + hash01(i + 73u64))) % 570.0 - 8.0
+        disc(mut c, sx, sy, 1.5 + hash01(i + 19u64) * 1.8, "rgba(255,255,255,0.85)")
+        i += 1u64
+    }
+}
+
+fn stage_summit(mut c: web.Canvas2d, t: f32) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, GROUND_Y, "#04051a", "#1b2856")
+    c.fill_rect(0.0, 0.0, STAGE_W, GROUND_Y)
+    let i = 0u64
+    while i < 70u64 {
+        let sx = hash01(i + 1u64) * STAGE_W
+        let sy = hash01(i + 101u64) * 320.0
+        let tw = 0.35 + 0.35 * std.f32.sin(t * 0.002 + i.to_f32())
+        disc(mut c, sx, sy, 1.4 + hash01(i + 201u64) * 1.3, "rgba(220,230,255,${tw})")
+        i += 1u64
+    }
+    let a = 0u64
+    while a < 3u64 {
+        let ay = 90.0 + 44.0 * a.to_f32()
+        let off = std.f32.sin(t * 0.0005 + a.to_f32() * 1.4) * 44.0
+        let col = if a == 0u64 { "rgba(70,230,170,0.16)" } else if a == 1u64 { "rgba(80,150,255,0.14)" } else { "rgba(190,100,255,0.10)" }
+        rrect(mut c, -40.0 + off, ay, 1040.0, 30.0, 15.0, col)
+        a += 1u64
+    }
+    c.radial_grad_fill(730.0, 140.0, 30.0, 730.0, 140.0, 200.0, "rgba(250,244,210,0.3)", "rgba(250,244,210,0.0)")
+    c.fill_rect(500.0, 0.0, 460.0, 360.0)
+    disc(mut c, 730.0, 140.0, 70.0, "#fbf5dc")
+    disc(mut c, 708.0, 122.0, 12.0, "rgba(205,198,170,0.5)")
+    disc(mut c, 752.0, 158.0, 16.0, "rgba(205,198,170,0.45)")
+    let cl = 0u64
+    while cl < 7u64 {
+        let cx = (cl.to_f32() * 160.0 + t * 0.01) % 1100.0 - 60.0
+        let cy = 380.0 + 12.0 * hash01(cl + 5u64)
+        rrect(mut c, cx, cy, 220.0, 26.0, 13.0, "rgba(60,80,140,0.45)")
+        cl += 1u64
+    }
+    poly(mut c, [0.0, 456.0, 0.0, 420.0, 240.0, 330.0, 480.0, 240.0, 720.0, 330.0, 960.0, 420.0, 960.0, 456.0], "#111736")
+    poly(mut c, [480.0, 240.0, 560.0, 300.0, 620.0, 350.0, 700.0, 420.0, 560.0, 420.0, 500.0, 330.0], "rgba(220,230,250,0.35)")
+    floor_grad(mut c, "#1b2246", "#0a0e24")
+    rect(mut c, 0.0, GROUND_Y, STAGE_W, 4.0, "#8fa6e0")
+    oval(mut c, 180.0, GROUND_Y + 26.0, 120.0, 8.0, "rgba(220,230,250,0.25)")
+    oval(mut c, 780.0, GROUND_Y + 38.0, 140.0, 8.0, "rgba(220,230,250,0.22)")
+    let m = 0u64
+    while m < 22u64 {
+        let mx = hash01(m + 9u64) * 960.0 + std.f32.sin(t * 0.001 + m.to_f32()) * 20.0
+        let my = 540.0 - ((hash01(m + 51u64) * 540.0 + t * 0.02) % 540.0)
+        disc(mut c, mx, my, 1.5, "rgba(200,220,255,0.6)")
+        m += 1u64
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Head { Hood, Hair, Bun, Bald, Beard, Wrap }
+
+@derive(Copy, Eq)
+pub enum Top { Gi, Bare, Robe, Dobok, Jitsu }
+
+@derive(Copy, Eq)
+pub enum Hands { Bare, Gloves, Wraps }
+
+@derive(Copy, Eq)
+pub enum Legs { Pants, Shorts }
+
+pub struct Look {
+    pub gi: str
+    pub gi_dark: str
+    pub skin: str
+    pub sash: str
+    pub rim: str
+    pub glove: str
+    pub hair: str
+    pub size: f32
+    pub head: Head
+    pub top: Top
+    pub hands: Hands
+    pub legs: Legs
+    pub band: bool
+}
+
+pub fn player_look(g: Game) -> Look {
+    Look {
+        gi: "#20202c",
+        gi_dark: "#101018",
+        skin: "#d9a273",
+        sash: belt_color(g.rank),
+        rim: "rgba(150,170,255,0.55)",
+        glove: "#d9a273",
+        hair: "#15141c",
+        size: 1.0,
+        head: Head.Hood,
+        top: Top.Gi,
+        hands: Hands.Bare,
+        legs: Legs.Pants,
+        band: false,
+    }
+}
+
+fn style_parts(s: Style) -> (Head, Top, Hands, Legs, bool) {
+    match s {
+        .Karate => (Head.Hair, Top.Gi, Hands.Bare, Legs.Pants, true),
+        .Capoeira => (Head.Hair, Top.Bare, Hands.Bare, Legs.Pants, false),
+        .Boxer => (Head.Hair, Top.Bare, Hands.Gloves, Legs.Shorts, false),
+        .Wushu => (Head.Bun, Top.Robe, Hands.Wraps, Legs.Pants, false),
+        .Shinobi => (Head.Hood, Top.Gi, Hands.Bare, Legs.Pants, false),
+        .Taekwondo => (Head.Hair, Top.Dobok, Hands.Bare, Legs.Pants, false),
+        .Grappler => (Head.Bald, Top.Jitsu, Hands.Bare, Legs.Pants, false),
+        .MuayThai => (Head.Wrap, Top.Bare, Hands.Wraps, Legs.Shorts, false),
+        .Kyokushin => (Head.Bald, Top.Gi, Hands.Bare, Legs.Pants, false),
+        .Grandmaster => (Head.Beard, Top.Robe, Hands.Bare, Legs.Pants, false),
+    }
+}
+
+pub fn opponent_look(g: Game) -> Look {
+    let rd = rank_def(g.rank)
+    let (head, top, hands, legs, band) = style_parts(rd.style)
+    Look {
+        gi: rd.gi,
+        gi_dark: rd.gi_dark,
+        skin: rd.skin,
+        sash: rd.sash,
+        rim: "rgba(255,255,255,0.32)",
+        glove: rd.glove,
+        hair: rd.hair,
+        size: rd.size,
+        head: head,
+        top: top,
+        hands: hands,
+        legs: legs,
+        band: band,
+    }
+}
+
+fn draw_shadows(mut c: web.Canvas2d, g: Game) {
+    let rx1 = (38.0 - g.p.y * 0.10) * g.p.scale
+    let rx2 = (40.0 - g.o.y * 0.10) * g.o.scale
+    if rx1 > 8.0 { oval(mut c, g.p.x, GROUND_Y + 6.0, rx1, 8.0, "rgba(0,0,0,0.35)") }
+    if rx2 > 8.0 { oval(mut c, g.o.x, GROUND_Y + 6.0, rx2, 8.0, "rgba(0,0,0,0.35)") }
+}
+
+fn draw_ninja_lying(mut c: web.Canvas2d, gi: str, gi_dark: str, sash: str, skin: str) {
+    c.translate(0.0, -6.0)
+    limb(mut c, -8.0, -18.0, 34.0, -14.0, 0.0, 13.0, gi_dark)
+    limb(mut c, -6.0, -22.0, 30.0, -30.0, 0.0, 13.0, gi)
+    rrect(mut c, 28.0, -34.0, 18.0, 10.0, 4.0, gi)
+    rrect(mut c, 32.0, -18.0, 18.0, 10.0, 4.0, gi_dark)
+    c.fill_style(gi)
+    c.begin_path()
+    c.move_to(-46.0, -10.0)
+    c.line_to(-44.0, -36.0)
+    c.line_to(-4.0, -40.0)
+    c.line_to(-2.0, -12.0)
+    c.close_path()
+    c.fill()
+    rrect(mut c, -14.0, -40.0, 9.0, 30.0, 3.0, sash)
+    disc(mut c, -64.0, -24.0, 18.0, gi_dark)
+    disc(mut c, -64.0, -24.0, 16.0, gi)
+    rrect(mut c, -62.0, -28.0, 8.0, 15.0, 4.0, skin)
+    rrect(mut c, -82.0, -16.0, 5.0, 34.0, 2.0, sash)
+    limb(mut c, -42.0, -32.0, -18.0, -58.0, -6.0, 10.0, gi)
+    disc(mut c, -18.0, -58.0, 6.0, skin)
+    limb(mut c, -44.0, -30.0, -76.0, -48.0, 4.0, 10.0, gi_dark)
+    disc(mut c, -76.0, -48.0, 5.5, skin)
+}
+
+fn draw_hand(mut c: web.Canvas2d, look: Look, x: f32, y: f32) {
+    if look.hands == Hands.Gloves {
+        disc(mut c, x, y, 9.5, look.glove)
+        disc(mut c, x - 2.5, y - 2.5, 3.0, "rgba(255,255,255,0.35)")
+        rrect(mut c, x - 1.5, y + 3.5, 8.0, 4.0, 2.0, look.gi_dark)
+    } else if look.hands == Hands.Wraps {
+        disc(mut c, x, y, 6.8, look.glove)
+        c.stroke_style(look.gi_dark)
+        c.line_width(1.6)
+        c.line_cap(1u8)
+        c.begin_path()
+        c.move_to(x - 5.0, y - 1.5)
+        c.line_to(x + 5.0, y + 1.5)
+        c.move_to(x - 4.5, y + 2.0)
+        c.line_to(x + 4.5, y - 2.0)
+        c.stroke()
+    } else {
+        disc(mut c, x, y, 6.0, look.skin)
+    }
+}
+
+fn headband_tail(mut c: web.Canvas2d, look: Look, head_x: f32, head_y: f32, t: f32, xw: f32) {
+    let hw = std.f32.sin(t * 0.009 + xw * 0.3) * 5.0
+    c.stroke_style(look.sash)
+    c.line_width(4.0)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(head_x - 16.0, head_y - 8.0)
+    c.line_to(head_x - 34.0 - hw, head_y - 2.0)
+    c.move_to(head_x - 16.0, head_y - 8.0)
+    c.line_to(head_x - 30.0 + hw * 0.5, head_y + 8.0)
+    c.stroke()
+}
+
+fn draw_head(mut c: web.Canvas2d, look: Look, head_x: f32, head_y: f32, t: f32, xw: f32) {
+    if look.head == Head.Hood {
+        disc(mut c, head_x, head_y, 18.0, look.gi_dark)
+        disc(mut c, head_x, head_y, 16.0, look.gi)
+        c.stroke_style(look.rim)
+        c.line_width(2.0)
+        c.line_cap(1u8)
+        c.begin_path()
+        c.move_to(head_x - 13.0, head_y - 6.0)
+        c.quad_to(head_x, head_y - 20.0, head_x + 12.0, head_y - 8.0)
+        c.stroke()
+        rrect(mut c, head_x + 1.0, head_y - 3.0, 15.0, 8.0, 4.0, look.skin)
+        disc(mut c, head_x + 8.0, head_y + 0.5, 1.8, "#1a1420")
+        disc(mut c, head_x + 13.0, head_y + 0.5, 1.8, "#1a1420")
+        rrect(mut c, head_x - 17.0, head_y - 11.0, 34.0, 5.0, 2.0, look.sash)
+        headband_tail(mut c, look, head_x, head_y, t, xw)
+        return
+    }
+    if look.head == Head.Beard {
+        disc(mut c, head_x - 2.0, head_y - 2.0, 18.0, look.hair)
+        disc(mut c, head_x + 2.0, head_y, 15.0, look.skin)
+    } else {
+        disc(mut c, head_x, head_y, 16.0, look.skin)
+    }
+    if look.head == Head.Hair || look.head == Head.Bun || look.head == Head.Wrap {
+        c.fill_style(look.hair)
+        c.begin_path()
+        c.arc(head_x - 1.0, head_y - 2.0, 15.2, 3.14159, 6.283185, false)
+        c.close_path()
+        c.fill()
+    } else if look.head == Head.Bald {
+        oval(mut c, head_x - 5.0, head_y - 8.0, 4.0, 2.0, "rgba(255,255,255,0.22)")
+    }
+    disc(mut c, head_x + 8.0, head_y - 0.5, 1.9, "#1a1420")
+    disc(mut c, head_x + 13.0, head_y - 0.5, 1.9, "#1a1420")
+    if look.head == Head.Beard {
+        c.fill_style(look.hair)
+        c.begin_path()
+        c.move_to(head_x - 6.0, head_y + 5.0)
+        c.line_to(head_x + 12.0, head_y + 4.0)
+        c.line_to(head_x + 9.0, head_y + 30.0)
+        c.line_to(head_x + 1.0, head_y + 42.0)
+        c.line_to(head_x - 9.0, head_y + 27.0)
+        c.close_path()
+        c.fill()
+        rrect(mut c, head_x + 1.0, head_y + 4.0, 13.0, 4.0, 2.0, look.hair)
+    }
+    if look.head == Head.Bun {
+        disc(mut c, head_x - 8.0, head_y - 18.0, 6.0, look.hair)
+        rrect(mut c, head_x - 11.0, head_y - 13.0, 7.0, 3.0, 1.5, look.sash)
+    }
+    if look.head == Head.Wrap {
+        rrect(mut c, head_x - 16.0, head_y - 12.0, 32.0, 5.0, 2.0, look.sash)
+        let hw = std.f32.sin(t * 0.009 + xw * 0.3) * 4.0
+        c.stroke_style(look.sash)
+        c.line_width(4.0)
+        c.line_cap(1u8)
+        c.begin_path()
+        c.move_to(head_x - 15.0, head_y - 10.0)
+        c.line_to(head_x - 27.0 - hw, head_y + 10.0)
+        c.stroke()
+    }
+    if look.band {
+        rrect(mut c, head_x - 17.0, head_y - 11.0, 34.0, 5.0, 2.0, look.sash)
+        headband_tail(mut c, look, head_x, head_y, t, xw)
+    }
+}
+
+fn draw_arm(mut c: web.Canvas2d, look: Look, sx: f32, sy: f32, hx: f32, hy: f32, bend: f32, front: bool) {
+    let sleeve = if front { look.gi } else { look.gi_dark }
+    if look.top == Top.Gi || look.top == Top.Dobok || look.top == Top.Robe {
+        let w = if look.top == Top.Robe { 14.0 } else { 11.0 }
+        limb(mut c, sx, sy, hx, hy, bend, w, sleeve)
+        draw_hand(mut c, look, hx, hy)
+    } else if look.top == Top.Jitsu {
+        let mx = (sx + hx) * 0.5 + bend * 0.5
+        let my = (sy + hy) * 0.5
+        limb(mut c, sx, sy, mx, my, 0.0, 12.5, sleeve)
+        limb(mut c, mx, my, hx, hy, bend * 0.4, 9.5, look.skin)
+        draw_hand(mut c, look, hx, hy)
+    } else {
+        limb(mut c, sx, sy, hx, hy, bend, 10.0, look.skin)
+        draw_hand(mut c, look, hx, hy)
+    }
+}
+
+fn draw_leg(mut c: web.Canvas2d, look: Look, hip_x: f32, hip_y: f32, fx: f32, fy: f32, bend: f32, front: bool) {
+    let cloth = if front { look.gi } else { look.gi_dark }
+    if look.legs == Legs.Shorts {
+        let kx = (hip_x + fx) * 0.5 + bend
+        let ky = (hip_y + fy) * 0.5
+        limb(mut c, hip_x, hip_y, kx, ky, 0.0, 14.0, cloth)
+        limb(mut c, kx, ky, fx, fy, 0.0, 10.0, look.skin)
+        rrect(mut c, fx - 8.0, fy - 5.0, 17.0, 9.0, 4.0, look.skin)
+    } else {
+        limb(mut c, hip_x, hip_y, fx, fy, bend, 13.5, cloth)
+        rrect(mut c, fx - 8.0, fy - 5.0, 17.0, 9.0, 4.0, cloth)
+    }
+}
+
+fn draw_torso(mut c: web.Canvas2d, look: Look, hip_x: f32, hip_y: f32, sh_x: f32, sh_y: f32) {
+    let bare = look.top == Top.Bare
+    let main = if bare { look.skin } else { look.gi }
+    let shade = if bare { "rgba(0,0,0,0.18)" } else { look.gi_dark }
+    c.fill_style(main)
+    c.begin_path()
+    c.move_to(hip_x - 14.0, hip_y + 4.0)
+    c.line_to(sh_x - 16.0, sh_y)
+    c.line_to(sh_x + 16.0, sh_y)
+    c.line_to(hip_x + 14.0, hip_y + 4.0)
+    c.close_path()
+    c.fill()
+    c.fill_style(shade)
+    c.begin_path()
+    c.move_to(hip_x - 14.0, hip_y + 4.0)
+    c.line_to(sh_x - 16.0, sh_y)
+    c.line_to(sh_x - 6.0, sh_y)
+    c.line_to(hip_x - 4.0, hip_y + 4.0)
+    c.close_path()
+    c.fill()
+    if bare {
+        c.stroke_style("rgba(0,0,0,0.20)")
+        c.line_width(2.0)
+        c.line_cap(1u8)
+        c.begin_path()
+        c.move_to(sh_x - 6.0, sh_y + 13.0)
+        c.line_to(sh_x + 10.0, sh_y + 13.0)
+        c.stroke()
+    } else {
+        c.fill_style(look.skin)
+        c.begin_path()
+        c.move_to(sh_x - 5.0, sh_y - 0.5)
+        c.line_to(sh_x + 7.0, sh_y - 0.5)
+        c.line_to(sh_x + 1.0, sh_y + 16.0)
+        c.close_path()
+        c.fill()
+        if look.top == Top.Dobok {
+            limb(mut c, sh_x - 8.0, sh_y + 1.0, sh_x + 1.0, sh_y + 21.0, 0.0, 4.0, look.gi_dark)
+            limb(mut c, sh_x + 10.0, sh_y + 1.0, sh_x + 1.0, sh_y + 21.0, 0.0, 4.0, look.gi_dark)
+        } else if look.top == Top.Jitsu {
+            limb(mut c, sh_x - 9.0, sh_y + 1.0, sh_x + 1.0, sh_y + 25.0, 0.0, 5.5, look.gi_dark)
+            limb(mut c, sh_x + 11.0, sh_y + 1.0, sh_x + 1.0, sh_y + 25.0, 0.0, 5.5, look.gi_dark)
+        } else if look.top == Top.Gi || look.top == Top.Robe {
+            limb(mut c, sh_x - 6.0, sh_y + 1.0, sh_x + 1.0, sh_y + 17.0, 0.0, 2.5, look.gi_dark)
+            limb(mut c, sh_x + 9.0, sh_y + 1.0, sh_x + 1.0, sh_y + 17.0, 0.0, 2.5, look.gi_dark)
+        }
+    }
+    c.stroke_style(look.rim)
+    c.line_width(2.0)
+    c.line_cap(1u8)
+    c.begin_path()
+    c.move_to(sh_x - 15.0, sh_y + 1.5)
+    c.line_to(sh_x + 15.0, sh_y + 1.5)
+    c.stroke()
+}
+
+fn draw_robe_skirt(mut c: web.Canvas2d, look: Look, hip_x: f32, hip_y: f32) {
+    c.fill_style(look.gi)
+    c.begin_path()
+    c.move_to(hip_x - 15.0, hip_y - 5.0)
+    c.line_to(hip_x + 15.0, hip_y - 5.0)
+    c.line_to(hip_x + 20.0, hip_y + 34.0)
+    c.line_to(hip_x - 20.0, hip_y + 34.0)
+    c.close_path()
+    c.fill()
+    c.fill_style(look.gi_dark)
+    c.begin_path()
+    c.move_to(hip_x - 15.0, hip_y - 5.0)
+    c.line_to(hip_x - 4.0, hip_y - 5.0)
+    c.line_to(hip_x - 8.0, hip_y + 34.0)
+    c.line_to(hip_x - 20.0, hip_y + 34.0)
+    c.close_path()
+    c.fill()
+    rect(mut c, hip_x + 2.0, hip_y + 6.0, 4.0, 26.0, look.sash)
+}
+
+fn draw_fighter(mut c: web.Canvas2d, f: Fighter, look: Look, t: f32) {
+    c.save()
+    c.translate(f.x, GROUND_Y - f.y)
+    c.scale(f.facing * look.size, look.size)
+
+    let bob = std.f32.sin(f.anim_t * 0.004) * 1.6
+    let foot_fx: f32 = 22.0
+    let foot_fy: f32 = 0.0
+    let foot_bx: f32 = -20.0
+    let foot_by: f32 = 0.0
+    let hip_x: f32 = 0.0
+    let hip_y: f32 = -62.0 + bob * 0.5
+    let sh_x: f32 = 3.0
+    let sh_y: f32 = -104.0 + bob
+    let head_x: f32 = 5.0
+    let head_y: f32 = -123.0 + bob
+    let hand_fx: f32 = 28.0
+    let hand_fy: f32 = -86.0 + bob
+    let hand_bx: f32 = 2.0
+    let hand_by: f32 = -96.0 + bob
+    let bend_f: f32 = 10.0
+    let bend_b: f32 = 8.0
+    let lying = false
+
+    match f.action {
+        .Walk => {
+            let s = std.f32.sin(f.walk_phase * 0.013) * 19.0
+            foot_fx = 12.0 + s
+            foot_bx = -12.0 - s
+            if s > 0.0 { foot_fy = -s * 0.35 } else { foot_by = s * 0.35 }
+            hip_y += std.f32.abs(std.f32.sin(f.walk_phase * 0.013)) * 2.0
+            sh_x += s * 0.06
+            hand_fx = 24.0 - s * 0.4
+            hand_bx = -12.0 + s * 0.4
+        }
+        .Crouch => {
+            hip_y = -40.0
+            sh_y = -72.0 + bob * 0.3
+            head_y = -89.0 + bob * 0.3
+            head_x = 6.0
+            foot_fx = 22.0
+            foot_bx = -22.0
+            hand_fx = 22.0
+            hand_fy = -56.0
+            hand_bx = -6.0
+            hand_by = -52.0
+            bend_f = 14.0
+        }
+        .Block => {
+            sh_x = -2.0
+            hand_fx = 24.0
+            hand_fy = -98.0
+            hand_bx = 14.0
+            hand_by = -90.0
+            foot_fx = 20.0
+            foot_bx = -20.0
+        }
+        .Jump => {
+            foot_fx = 16.0
+            foot_fy = -20.0
+            foot_bx = -12.0
+            foot_by = -8.0
+            hand_fx = 20.0
+            hand_fy = -90.0
+            hand_bx = -10.0
+            hand_by = -86.0
+            bend_f = 14.0
+            bend_b = 12.0
+        }
+        .Hit => {
+            let k = f.stun_t / 260.0
+            sh_x = -12.0 * k
+            head_x = -12.0 * k + 2.0
+            head_y = -118.0 + bob
+            hand_fx = -4.0
+            hand_fy = -92.0
+            hand_bx = -26.0 - 8.0 * k
+            hand_by = -82.0
+            foot_fx = 22.0
+            foot_bx = -22.0
+        }
+        .Down => {
+            lying = true
+        }
+        .Victory => {
+            let w = std.f32.sin(t * 0.008) * 6.0
+            hand_fx = 24.0
+            hand_fy = -132.0 + w
+            hand_bx = -18.0
+            hand_by = -130.0 - w
+        }
+        .Defeat => {
+            head_x = 8.0
+            head_y = -108.0
+            sh_x = 6.0
+            hand_fx = 14.0
+            hand_fy = -62.0
+            hand_bx = -14.0
+            hand_by = -58.0
+        }
+        .Attack => {
+            let md = move_def(f.mv)
+            let e: f32 = 0.0
+            if f.move_t < md.startup {
+                e = f.move_t / md.startup
+            } else if f.move_t < md.startup + md.active {
+                e = 1.0
+            } else {
+                let r = (f.move_t - md.startup - md.active) / md.recovery
+                e = 1.0 - r
+                if e < 0.0 { e = 0.0 }
+            }
+            e = e * e * (3.0 - 2.0 * e)
+            if f.mv == Move.PunchHigh {
+                sh_x = 3.0 + e * 5.0
+                hand_fx = 16.0 + e * 52.0
+                hand_fy = -100.0
+                hand_bx = -6.0 - e * 6.0
+                hand_by = -80.0
+                foot_fx = 17.0 + e * 8.0
+            } else if f.mv == Move.PunchLow {
+                hip_y = -40.0
+                sh_y = -72.0
+                head_y = -89.0
+                head_x = 6.0 + e * 3.0
+                hand_fx = 16.0 + e * 50.0
+                hand_fy = -58.0
+                hand_bx = -8.0
+                hand_by = -52.0
+                foot_fx = 22.0
+                foot_bx = -22.0
+                bend_f = 14.0
+            } else if f.mv == Move.KickHigh {
+                sh_x = 3.0 - e * 9.0
+                foot_fx = 18.0 + e * 64.0
+                foot_fy = -4.0 - e * 92.0
+                foot_bx = -10.0
+                hand_fx = 10.0
+                hand_fy = -86.0
+                hand_bx = -26.0 + e * 10.0
+                hand_by = -86.0 - e * 8.0
+                bend_f = 10.0 - 16.0 * e
+            } else if f.mv == Move.Sweep {
+                hip_y = -32.0
+                sh_y = -58.0
+                head_y = -74.0
+                head_x = 6.0
+                foot_fx = 20.0 + e * 66.0
+                foot_fy = -4.0
+                foot_bx = -18.0
+                hand_fx = 14.0
+                hand_fy = -54.0
+                hand_bx = -26.0
+                hand_by = -6.0
+                bend_f = 4.0
+            } else if f.mv == Move.FlyKick {
+                sh_x = 6.0
+                hip_y = -64.0
+                sh_y = -92.0
+                head_y = -108.0
+                foot_fx = 22.0 + e * 48.0
+                foot_fy = -66.0
+                foot_bx = -14.0
+                foot_by = -40.0
+                hand_fx = 20.0
+                hand_fy = -96.0
+                hand_bx = -18.0
+                hand_by = -92.0
+            } else if f.mv == Move.FlyPunch {
+                sh_x = 4.0
+                hip_y = -64.0
+                sh_y = -94.0
+                head_y = -110.0
+                hand_fx = 18.0 + e * 50.0
+                hand_fy = -88.0
+                hand_bx = -8.0
+                hand_by = -80.0
+                foot_fx = 16.0
+                foot_fy = -22.0
+                foot_bx = -12.0
+                foot_by = -10.0
+            }
+        }
+        _ => {}
+    }
+    if lying {
+        draw_ninja_lying(mut c, look.gi, look.gi_dark, look.sash, look.skin)
+        c.restore()
+        return
+    }
+    draw_arm(mut c, look, sh_x - 8.0, sh_y + 4.0, hand_bx, hand_by, -8.0, false)
+    draw_leg(mut c, look, hip_x, hip_y, foot_bx, foot_by, bend_b, false)
+    draw_leg(mut c, look, hip_x, hip_y, foot_fx, foot_fy, bend_f, true)
+    draw_torso(mut c, look, hip_x, hip_y, sh_x, sh_y)
+    if look.top == Top.Robe {
+        draw_robe_skirt(mut c, look, hip_x, hip_y)
+    }
+    let by = hip_y - 2.0
+    rrect(mut c, hip_x - 15.0, by, 30.0, 9.0, 3.0, look.sash)
+    if look.legs != Legs.Shorts {
+        c.stroke_style(look.sash)
+        c.line_width(5.0)
+        c.line_cap(1u8)
+        let tw = std.f32.sin(t * 0.007 + f.x) * 4.0
+        c.begin_path()
+        c.move_to(hip_x + 10.0, by + 4.0)
+        c.line_to(hip_x + 14.0 + tw, by + 24.0)
+        c.move_to(hip_x + 8.0, by + 4.0)
+        c.line_to(hip_x + 6.0 - tw, by + 20.0)
+        c.stroke()
+    }
+    draw_head(mut c, look, head_x, head_y, t, f.x)
+    draw_arm(mut c, look, sh_x + 7.0, sh_y + 4.0, hand_fx, hand_fy, 8.0, true)
+    c.restore()
+}
+
+fn particle_color(col: u8, k: f32) -> str {
+    if col == 0u8 { "rgba(255,210,110,${k})" } else if col == 1u8 { "rgba(255,250,235,${k})" } else { "rgba(255,120,90,${k})" }
+}
+
+fn popup_text(p: Popup) -> str {
+    if p.kind == 1u8 { "+1" }
+    else if p.kind == 2u8 { "+2" }
+    else if p.kind == 3u8 { if p.score > 0u32 { "BLOCK +${p.score}" } else { "BLOCK" } }
+    else if p.kind == 4u8 { "DOWN!" }
+    else if p.kind == 5u8 { if p.combo >= 2u32 { "${p.combo}x +${p.score}" } else { "+${p.score}" } }
+    else { "" }
+}
+
+fn draw_fx(mut c: web.Canvas2d, g: Game) {
+    for p in g.particles {
+        let k = 1.0 - p.t / p.life
+        if k <= 0.0 { continue }
+        if p.kind == 0u8 {
+            let col = particle_color(p.col, k)
+            c.fill_style(col)
+            c.begin_path()
+            c.arc(p.x, p.y, p.size * (0.4 + 0.6 * k), 0.0, 6.283185, false)
+            c.fill()
+            c.stroke_style(col)
+            c.line_width(p.size * 0.7 * k)
+            c.line_cap(1u8)
+            c.begin_path()
+            c.move_to(p.x, p.y)
+            c.line_to(p.x - p.vx * 0.03, p.y - p.vy * 0.03)
+            c.stroke()
+        } else {
+            c.fill_style("rgba(220,210,190,${0.5 * k})")
+            c.begin_path()
+            c.arc(p.x, p.y, p.size * (1.6 - k), 0.0, 6.283185, false)
+            c.fill()
+        }
+    }
+    for p in g.popups {
+        let k = 1.0 - p.t / p.life
+        let y = p.y - p.t * 0.045
+        if k > 0.25 {
+            let px: u32 = if p.kind == 2u8 { 22u32 } else if p.kind == 4u8 { 18u32 } else if p.kind == 5u8 { 15u32 } else { 13u32 }
+            let col = if p.kind == 3u8 { "#9fd0ff" } else if p.kind == 4u8 { "#ffd24a" } else if p.kind == 5u8 { if p.combo >= 3u32 { "#ffb347" } else { "#ffe9a8" } } else { "#ffe9a8" }
+            text_outlined(mut c, popup_text(p), p.x, y, px, col, 1u8, "#140c14")
+        }
+    }
+}
+
+fn draw_hud(mut c: web.Canvas2d, g: Game) {
+    c.linear_grad_fill(0.0, 0.0, 0.0, 98.0, "rgba(8,6,16,0.78)", "rgba(8,6,16,0.0)")
+    c.fill_rect(0.0, 0.0, STAGE_W, 98.0)
+    let rd = rank_def(g.rank)
+    text(mut c, "NINJA", 28.0, 26.0, 12u32, "#f6efe0", 0u8)
+    text(mut c, rd.opponent, STAGE_W - 28.0, 26.0, 12u32, "#f6efe0", 2u8)
+    let i = 0u32
+    while i < ROUND_POINTS {
+        let px = 28.0 + 21.0 * i.to_f32()
+        if i < g.score_p {
+            rrect(mut c, px, 38.0, 15.0, 15.0, 3.0, "#ffd24a")
+        } else {
+            rrect(mut c, px, 38.0, 15.0, 15.0, 3.0, "rgba(255,255,255,0.14)")
+        }
+        let rx = STAGE_W - 28.0 - 15.0 - 21.0 * i.to_f32()
+        if i < g.score_o {
+            rrect(mut c, rx, 38.0, 15.0, 15.0, 3.0, "#ff7a55")
+        } else {
+            rrect(mut c, rx, 38.0, 15.0, 15.0, 3.0, "rgba(255,255,255,0.14)")
+        }
+        i += 1u32
+    }
+    let r = 0u64
+    while r < ROUNDS_TO_WIN {
+        disc(mut c, 28.0 + 22.0 * r.to_f32(), 68.0, 6.0, if r < g.wins_p { "#ffd24a" } else { "rgba(255,255,255,0.18)" })
+        disc(mut c, STAGE_W - 28.0 - 22.0 * r.to_f32(), 68.0, 6.0, if r < g.wins_o { "#ff7a55" } else { "rgba(255,255,255,0.18)" })
+        r += 1u64
+    }
+    text(mut c, rd.dan, STAGE_W * 0.5, 26.0, 11u32, "#f2c14e", 1u8)
+    rrect(mut c, STAGE_W * 0.5 - 26.0, 36.0, 52.0, 10.0, 4.0, "rgba(0,0,0,0.5)")
+    rrect(mut c, STAGE_W * 0.5 - 24.0, 38.0, 48.0, 6.0, 2.0, belt_color(g.rank))
+    text_outlined(mut c, "SCORE ${fmt_score(g.run_score)}", STAGE_W * 0.5, 66.0, 10u32, "#ffe9a8", 1u8, "#120c18")
+    if g.phase == Phase.Fight || g.phase == Phase.Ready || g.phase == Phase.Intro {
+        text_outlined(mut c, "ROUND ${g.round + 1u64}", STAGE_W * 0.5, 82.0, 8u32, "#f4f1e8", 1u8, "#120c18")
+    }
+    if g.muted {
+        text(mut c, "MUTED", STAGE_W - 28.0, 68.0, 8u32, "rgba(244,241,232,0.5)", 2u8)
+    }
+}
+
+fn dim_band(mut c: web.Canvas2d, y: f32, h: f32, a: f32) {
+    c.fill_style("rgba(10,7,18,${a})")
+    c.fill_rect(0.0, y, STAGE_W, h)
+}
+
+fn fade_in_out(t_rem: f32, total: f32) -> f32 {
+    let e = total - t_rem
+    if e < 180.0 { e / 180.0 } else if t_rem < 180.0 { t_rem / 180.0 } else { 1.0 }
+}
+
+fn draw_prompt(mut c: web.Canvas2d, s: str, y: f32, t: f32) {
+    let blink = 0.55 + 0.45 * std.f32.sin(t * 0.006)
+    text_outlined(mut c, s, STAGE_W * 0.5, y, 12u32, "rgba(246,239,224,${blink})", 1u8, "#120c18")
+}
+
+fn draw_title(mut c: web.Canvas2d, g: Game) {
+    c.fill_style("rgba(6,5,12,0.52)")
+    c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+    text_outlined(mut c, "GREATEST", STAGE_W * 0.5, 114.0, 46u32, "#f6e7c8", 1u8, "#2a120c")
+    text_outlined(mut c, "NINJA", STAGE_W * 0.5, 186.0, 64u32, "#ffd24a", 1u8, "#2a120c")
+    text_outlined(mut c, "A DUEL FOR THE BELT", STAGE_W * 0.5, 224.0, 11u32, "#f2c14e", 1u8, "#120c18")
+    if g.connecting {
+        text_outlined(mut c, "CONNECTING...", STAGE_W * 0.5, 268.0, 12u32, "#f4f1e8", 1u8, "#120c18")
+    } else {
+        draw_prompt(mut c, "PRESS ENTER OR TAP TO FIGHT", 268.0, g.time)
+    }
+    if g.offline {
+        text_outlined(mut c, "OFFLINE - SCORES ARE NOT SUBMITTED", STAGE_W * 0.5, 302.0, 8u32, "#ff8a6a", 1u8, "#120c18")
+    } else if g.top_loaded {
+        text_outlined(mut c, "HIGH SCORE", STAGE_W * 0.5, 330.0, 9u32, "#f2c14e", 1u8, "#120c18")
+        if g.top_count > 0u32 {
+            text_outlined(mut c, "${g.top_name}  ${fmt_score(g.top_score)}", STAGE_W * 0.5, 360.0, 12u32, "#ffe9a8", 1u8, "#120c18")
+            let cut = if g.top_count >= TOP_MAX { "TOP 100 CUTOFF ${fmt_score(g.cutoff)}" } else { "${g.top_count} OF ${TOP_MAX} PLACES TAKEN" }
+            text(mut c, cut, STAGE_W * 0.5, 384.0, 8u32, "rgba(246,239,224,0.7)", 1u8)
+        } else {
+            text_outlined(mut c, "NO SCORES YET - BE THE FIRST", STAGE_W * 0.5, 360.0, 9u32, "#f6efe0", 1u8, "#120c18")
+        }
+    } else if g.top_failed {
+        text(mut c, "HIGH SCORES UNAVAILABLE", STAGE_W * 0.5, 344.0, 8u32, "rgba(255,138,106,0.85)", 1u8)
+    } else {
+        text(mut c, "LOADING HIGH SCORES...", STAGE_W * 0.5, 344.0, 8u32, "rgba(246,239,224,0.6)", 1u8)
+    }
+    if g.best > 0u64 {
+        let bi = if g.best >= LADDER_LEN { LADDER_LEN - 1u64 } else { g.best }
+        let bd = rank_def(bi)
+        text_outlined(mut c, "BEST BELT: ${bd.belt}", STAGE_W * 0.5, 418.0, 9u32, "rgba(246,239,224,0.9)", 1u8, "#120c18")
+    }
+    text(mut c, "MOVE A D   JUMP W   CROUCH S", STAGE_W * 0.5, 466.0, 8u32, "rgba(246,239,224,0.85)", 1u8)
+    text(mut c, "PUNCH J   KICK K   BLOCK L   MUTE M", STAGE_W * 0.5, 488.0, 8u32, "rgba(246,239,224,0.85)", 1u8)
+    text(mut c, "CLEAN HITS, COMBOS, COUNTERS, SHUTOUT ROUNDS AND HIGHER BELTS SCORE MORE", STAGE_W * 0.5, 514.0, 7u32, "rgba(242,193,78,0.9)", 1u8)
+}
+
+fn draw_phase_overlay(mut c: web.Canvas2d, g: Game) {
+    match g.phase {
+        .Title => draw_title(mut c, g),
+        .Intro => {
+            let rd = rank_def(g.rank)
+            let a = fade_in_out(g.phase_t, 2100.0)
+            dim_band(mut c, 150.0, 240.0, 0.55 * a)
+            text_outlined(mut c, rd.dan, STAGE_W * 0.5, 214.0, 14u32, "#f2c14e", 1u8, "#120c18")
+            text_outlined(mut c, "VS ${rd.opponent}", STAGE_W * 0.5, 282.0, 34u32, "#f6efe0", 1u8, "#120c18")
+            text_outlined(mut c, "${style_name(rd.style)} - ${rd.stage_name}", STAGE_W * 0.5, 326.0, 10u32, "rgba(246,239,224,0.85)", 1u8, "#120c18")
+        }
+        .Ready => {
+            let blink = 0.75 + 0.25 * std.f32.sin(g.time * 0.02)
+            text_outlined(mut c, "READY?", STAGE_W * 0.5, 256.0, 38u32, "rgba(246,239,224,${blink})", 1u8, "#120c18")
+        }
+        .Fight => {
+            if g.fight_flash_t > 0.0 {
+                let k = g.fight_flash_t / 520.0
+                let sz: u32 = (30.0 + 22.0 * (1.0 - k)).to_u32()
+                c.save()
+                c.alpha(k)
+                text_outlined(mut c, "FIGHT!", STAGE_W * 0.5, 250.0, sz, "#ffb347", 1u8, "#3a0c0c")
+                c.restore()
+            }
+        }
+        .RoundEnd => {
+            let a = fade_in_out(g.phase_t, 2000.0)
+            dim_band(mut c, 180.0, 176.0, 0.6 * a)
+            let msg = if g.winner == 1u8 { "YOU WIN THE ROUND" } else { "OPPONENT TAKES THE ROUND" }
+            let col = if g.winner == 1u8 { "#ffd24a" } else { "#ff8a6a" }
+            let sz: u32 = if g.winner == 1u8 { 24u32 } else { 17u32 }
+            text_outlined(mut c, msg, STAGE_W * 0.5, 262.0, sz, col, 1u8, "#120c18")
+            if g.winner == 1u8 {
+                text_outlined(mut c, "ROUND BONUS +${fmt_score(g.round_bonus)}", STAGE_W * 0.5, 306.0, 11u32, "#ffe9a8", 1u8, "#120c18")
+            }
+        }
+        .MatchEnd => {
+            let a = fade_in_out(g.phase_t, 2300.0)
+            dim_band(mut c, 150.0, 216.0, 0.65 * a)
+            if g.match_winner == 1u8 {
+                text_outlined(mut c, "YOU WIN THE MATCH", STAGE_W * 0.5, 234.0, 24u32, "#ffd24a", 1u8, "#120c18")
+                if g.rank + 1u64 < LADDER_LEN {
+                    let nr = rank_def(g.rank + 1u64)
+                    text_outlined(mut c, "PROMOTED TO ${nr.belt}", STAGE_W * 0.5, 282.0, 11u32, "#f6efe0", 1u8, "#120c18")
+                } else {
+                    text_outlined(mut c, "THERE IS ONE PEAK LEFT", STAGE_W * 0.5, 282.0, 11u32, "#f6efe0", 1u8, "#120c18")
+                }
+                text_outlined(mut c, "MATCH BONUS +${fmt_score(g.bout_bonus)}", STAGE_W * 0.5, 322.0, 11u32, "#ffe9a8", 1u8, "#120c18")
+            } else {
+                text_outlined(mut c, "THE MATCH IS LOST", STAGE_W * 0.5, 250.0, 22u32, "#ff8a6a", 1u8, "#120c18")
+            }
+        }
+        .Defeat => {
+            c.fill_style("rgba(8,5,14,0.66)")
+            c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+            text_outlined(mut c, "DEFEATED", STAGE_W * 0.5, 190.0, 40u32, "#ff7a55", 1u8, "#120c18")
+            let rd = rank_def(g.rank)
+            text_outlined(mut c, "${rd.opponent} STANDS TALL", STAGE_W * 0.5, 240.0, 12u32, "#f6efe0", 1u8, "#120c18")
+            text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 296.0, 16u32, "#ffe9a8", 1u8, "#120c18")
+            if g.online && g.top_count >= TOP_MAX {
+                text_outlined(mut c, "TOP 100 CUTOFF  ${fmt_score(g.cutoff)}", STAGE_W * 0.5, 332.0, 9u32, "rgba(246,239,224,0.8)", 1u8, "#120c18")
+            }
+            draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 386.0, g.time)
+        }
+        .Victory => {
+            c.fill_style("rgba(8,5,14,0.68)")
+            c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+            text_outlined(mut c, "10TH DAN", STAGE_W * 0.5, 138.0, 14u32, "#f2c14e", 1u8, "#120c18")
+            text_outlined(mut c, "THE GREATEST", STAGE_W * 0.5, 200.0, 34u32, "#ffd24a", 1u8, "#120c18")
+            text_outlined(mut c, "NINJA", STAGE_W * 0.5, 258.0, 46u32, "#ffd24a", 1u8, "#120c18")
+            text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 314.0, 16u32, "#ffe9a8", 1u8, "#120c18")
+            text_outlined(mut c, "EVERY BELT HAS FALLEN TO YOU", STAGE_W * 0.5, 354.0, 10u32, "#f6efe0", 1u8, "#120c18")
+            draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 414.0, g.time)
+            text(mut c, "MADE WITH BLOOD + BLOOD-WEB", STAGE_W * 0.5, 506.0, 8u32, "rgba(246,239,224,0.55)", 1u8)
+        }
+        .NameEntry => {
+            c.fill_style("rgba(8,5,14,0.74)")
+            c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+        }
+        .Result => {
+            c.fill_style("rgba(8,5,14,0.7)")
+            c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+            if g.result_ok {
+                text_outlined(mut c, "TOP 100 ENTRY SECURED", STAGE_W * 0.5, 210.0, 20u32, "#ffd24a", 1u8, "#120c18")
+                text_outlined(mut c, "RANK #${g.result_rank}", STAGE_W * 0.5, 284.0, 38u32, "#ffe9a8", 1u8, "#120c18")
+                text_outlined(mut c, "${fmt_score(g.result_score)} POINTS", STAGE_W * 0.5, 332.0, 12u32, "#f6efe0", 1u8, "#120c18")
+            } else {
+                text_outlined(mut c, "SCORE NOT ENTERED", STAGE_W * 0.5, 222.0, 24u32, "#ff8a6a", 1u8, "#120c18")
+                text_outlined(mut c, result_reason_text(g.result_reason), STAGE_W * 0.5, 276.0, 10u32, "#f6efe0", 1u8, "#120c18")
+                text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.result_score)}", STAGE_W * 0.5, 322.0, 14u32, "#ffe9a8", 1u8, "#120c18")
+            }
+            draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 400.0, g.time)
+        }
+    }
+}
+
+fn draw_vignette(mut c: web.Canvas2d) {
+    c.radial_grad_fill(STAGE_W * 0.5, STAGE_H * 0.5, 260.0, STAGE_W * 0.5, STAGE_H * 0.5, 620.0, "rgba(0,0,0,0.0)", "rgba(0,0,0,0.35)")
+    c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+}

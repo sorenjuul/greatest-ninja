@@ -1,0 +1,97 @@
+namespace gn_site
+
+priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, canonical: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.main_el { v =>
+        v.class("shell")
+        v.island_client_only<web.NoMsg>(
+            web.IslandSpec { name: "game", src: wasm_url.clone(), trigger: .Load },
+            { iv => iv.div { iv =>
+                iv.class("boot")
+                iv.text("Loading Greatest Ninja...")
+            } },
+        )
+    }
+    let h = web.Head.new("Greatest Ninja - old-school ninja duel")
+    h.description = "A one-player, old-school 2D ninja fighting game in the spirit of International Karate and Way of the Exploding Fist. Climb the belts from white to 10th dan. Written in Blood on blood-web."
+    h.canonical = canonical.clone()
+    h.theme_color = "#0b0a12"
+    h.color_scheme = "dark"
+    h.favicon_svg("/favicon.svg")
+    h.stylesheet(css_url)
+    h.module_script(c2d_url)
+    h.module_script(audio_url)
+    h.og = web.OgMeta {
+        site_name: "Greatest Ninja",
+        title: "Greatest Ninja - old-school ninja duel",
+        description: "A one-player, old-school 2D ninja fighting game in the spirit of International Karate and Way of the Exploding Fist.",
+        url: canonical.clone(),
+    }
+    let d = web.Document.from_view(move h, v)
+    d.in_sitemap = true
+    d
+}
+
+priv fn not_found_page(css_url: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.main_el { v =>
+        v.class("shell shell--404")
+        v.a("/") { v => v.class("back"); v.text("Back to greatest.ninja") }
+    }
+    let h = web.Head.new("Not found - Greatest Ninja")
+    h.robots = "noindex"
+    h.stylesheet(css_url)
+    h.theme_color = "#0b0a12"
+    let d = web.Document.from_view(move h, v)
+    d.in_sitemap = false
+    d
+}
+
+priv fn require_file(path: str, hint: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? {
+        return true
+    }
+    std.sys.Stdio.eprintln("missing $path ($hint)")
+    false
+}
+
+priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out_dir = if args.len() > 0u64 { args[0].clone() } else { "dist" }
+
+    let ok = require_file("site/styles.css", "run from the repository root")?
+        && require_file("vendor/blood-web/js/blood-dom.min.js", "vendor blood-web")?
+        && require_file("vendor/blood-web/js/blood-canvas2d.min.js", "vendor blood-web")?
+        && require_file("vendor/blood-web/js/blood-audio.min.js", "vendor blood-web")?
+        && require_file("target/greatest-ninja.wasm", "sh build.sh")?
+    if !ok { return false }
+
+    let site = web_build.Site.new(out_dir)
+    site.origin = "https://greatest.ninja"
+    site.public_dir = "site/public"
+    site.runtime_file = "vendor/blood-web/js/blood-dom.min.js"
+
+    let css_url = site.add_asset("styles.css", "site/styles.css")?
+    let c2d_url = site.add_asset("blood-canvas2d.js", "vendor/blood-web/js/blood-canvas2d.min.js")?
+    let audio_url = site.add_asset("blood-audio.js", "vendor/blood-web/js/blood-audio.min.js")?
+    let wasm_url = site.add_asset("greatest-ninja.wasm", "target/greatest-ninja.wasm")?
+
+    site.add_page("/", home_page(css_url, c2d_url, audio_url, wasm_url, site.canonical("/")))
+    site.add_page("/404.html", not_found_page(css_url))
+
+    let rep = site.build()?
+    std.sys.Stdio.write_out(rep.format_table())?
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = try { run_build()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("site build failed: $e")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

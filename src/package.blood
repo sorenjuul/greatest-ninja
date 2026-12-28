@@ -1,0 +1,9 @@
+Package {
+    name: "greatest_ninja"
+    src: "."
+    entry: "gn.root"
+    deps: [Dep { name: "web", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_*", "gn_replay_*"] }
+}

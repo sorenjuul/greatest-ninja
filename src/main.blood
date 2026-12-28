@@ -1,0 +1,298 @@
+namespace gn
+
+pub const REQ_RAF: u32 = 1u32
+pub const REQ_KEYDOWN: u32 = 2u32
+pub const REQ_KEYUP: u32 = 3u32
+pub const REQ_STORAGE: u32 = 4u32
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Confirm
+    Down(u8)
+    Up(u8)
+    ToggleMute
+    NameInput
+    NameKey
+    NameSubmit
+    NameSkip
+}
+
+fn touch_btn(mut v: web.View<Msg>, class: str, label: str, shown: str, which: u8) {
+    v.button { v =>
+        v.type_attr("button")
+        v.class(class)
+        v.aria_label(label)
+        v.attr("tabindex", "-1")
+        v.on_pointer_down(.Down(which))
+        v.on_pointer_up(.Up(which))
+        v.on_pointer_cancel(.Up(which))
+        v.on_pointer_leave(.Up(which))
+        v.text(shown)
+    }
+}
+
+fn name_entry_box(g: Game, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("gn-name")
+        v.div { v => v.class("gn-name-kicker"); v.text("TOP 100 SCORE!") }
+        v.div { v => v.class("gn-name-score"); v.text(fmt_score(g.final_score)) }
+        if g.submitting {
+            v.div { v => v.class("gn-name-wait"); v.text("VERIFYING RUN...") }
+        } else {
+            v.div { v => v.class("gn-name-label"); v.text("ENTER YOUR NAME") }
+            v.input { v =>
+                v.id("gn-name-input")
+                v.class("gn-name-input")
+                v.type_attr("text")
+                v.attr("maxlength", "12")
+                v.attr("autocomplete", "off")
+                v.attr("autocapitalize", "characters")
+                v.attr("autocorrect", "off")
+                v.attr("spellcheck", "false")
+                v.placeholder("NINJA")
+                v.value_prop(g.name)
+                v.on_input(.NameInput)
+                v.on_keydown(.NameKey)
+            }
+            v.div { v =>
+                v.class("gn-name-row")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn")
+                    v.on_click(.NameSubmit)
+                    v.text("SUBMIT")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn gn-btn--ghost")
+                    v.on_click(.NameSkip)
+                    v.text("SKIP")
+                }
+            }
+            v.div { v => v.class("gn-name-hint"); v.text("ENTER TO SUBMIT") }
+        }
+    }
+}
+
+pub fn draw(g: Game, mut v: web.View<Msg>) {
+    let menu = g.phase == Phase.Title || g.phase == Phase.NameEntry || g.phase == Phase.Result
+    v.div { v =>
+        v.class(if menu { "gn gn--menu" } else { "gn" })
+        v.canvas { v =>
+            v.id("game")
+            v.class("gn-canvas")
+            v.on_pointer_down(.Confirm)
+        }
+        v.div { v =>
+            v.class("gn-touch")
+            v.div { v =>
+                v.class("pad")
+                touch_btn(mut v, "tbtn tbtn--pad", "Move back", "<", 0u8)
+                v.div { v =>
+                    v.class("pad-mid")
+                    touch_btn(mut v, "tbtn tbtn--pad", "Jump", "^", 2u8)
+                    touch_btn(mut v, "tbtn tbtn--pad", "Crouch", "v", 3u8)
+                }
+                touch_btn(mut v, "tbtn tbtn--pad", "Move forward", ">", 1u8)
+            }
+            v.div { v =>
+                v.class("acts")
+                touch_btn(mut v, "tbtn tbtn--act tbtn--block", "Block", "BLK", 6u8)
+                touch_btn(mut v, "tbtn tbtn--act tbtn--kick", "Kick", "KICK", 5u8)
+                touch_btn(mut v, "tbtn tbtn--act tbtn--punch", "Punch", "PUNCH", 4u8)
+            }
+        }
+        if g.phase == Phase.Title {
+            v.a("/highscores") { v =>
+                v.class("gn-hs")
+                v.text("TOP 100")
+            }
+        }
+        if g.phase == Phase.NameEntry {
+            name_entry_box(g, mut v)
+        }
+    }
+}
+
+fn flush_audio(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if !web.AudioBuf.is_empty(g.audio) {
+        let sink = std.mem.replace(mut g.audio, web.AudioBuf.new())
+        web.Cmds.audio_owned(mut cmds, sink.to_vec())
+    }
+}
+
+pub fn init(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    cmds.subscribe(REQ_KEYDOWN, "keydown")
+    cmds.subscribe(REQ_KEYUP, "keyup")
+    cmds.storage_get(REQ_STORAGE, "gn_best")
+    cmds.storage_get(REQ_NAME, "gn_name")
+    cmds.fetch_get(REQ_TOP, "/api/top?limit=3")
+    cmds.raf(REQ_RAF)
+}
+
+pub fn on(mut g: Game, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -> bool {
+    match msg {
+        .Confirm => { game_confirm(mut g) }
+        .Down(which) => { game_button(mut g, which, true) }
+        .Up(which) => { game_button(mut g, which, false) }
+        .ToggleMute => {
+            g.muted = !g.muted
+            web.AudioBuf.set_muted(mut g.audio, g.muted)
+        }
+        .NameInput => {
+            g.name = sanitize_name(ev.value)
+        }
+        .NameKey => {
+            let cols = split_by(ev.value, 9u8)
+            let key = if cols.len() > 0u64 { cols[0].clone() } else { "" }
+            if key == "Enter" || key == "NumpadEnter" { g.want_submit = true }
+            else if key == "Escape" { g.want_skip = true }
+        }
+        .NameSubmit => { g.want_submit = true }
+        .NameSkip => { g.want_skip = true }
+    }
+    process_wants(mut g, mut cmds)
+    flush_audio(mut g, mut cmds)
+    false
+}
+
+pub fn notify(mut g: Game, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
+    match ev {
+        .Frame(id, fe) if id == REQ_RAF => {
+            g.vw = fe.vw.to_f32()
+            g.vh = fe.vh.to_f32()
+            g.dpr = fe.dpr.to_f32()
+            step_game(mut g, fe.dt_ms.to_f32(), mut cmds)
+            render_frame(g, mut cmds)
+            flush_audio(mut g, mut cmds)
+            cmds.raf(REQ_RAF)
+        }
+        .WindowKey(id, ke) if id == REQ_KEYDOWN => {
+            game_key_down(mut g, ke)
+            process_wants(mut g, mut cmds)
+            flush_audio(mut g, mut cmds)
+        }
+        .WindowKey(id, ke) if id == REQ_KEYUP => {
+            game_key_up(mut g, ke)
+        }
+        .WindowBlur => {
+            game_blur(mut g)
+        }
+        .Storage(id, val) if id == REQ_STORAGE => {
+            g.best = std.num.parse_u64(val.trim()) ?? 0u64
+            if g.best > LADDER_LEN { g.best = LADDER_LEN }
+        }
+        .Storage(id, val) if id == REQ_NAME => {
+            g.name = sanitize_name(val)
+        }
+        .FetchOk(id, reply) if id == REQ_CHALLENGE => {
+            on_challenge_reply(mut g, reply)
+        }
+        .FetchErr(id, _) if id == REQ_CHALLENGE => {
+            g.connecting = false
+            g.offline = true
+        }
+        .FetchOk(id, reply) if id == REQ_TOP => {
+            parse_top(mut g, reply.body)
+        }
+        .FetchErr(id, _) if id == REQ_TOP => {
+            g.top_failed = true
+        }
+        .FetchOk(id, reply) if id == REQ_SUBMIT => {
+            on_submit_reply(mut g, mut cmds, reply)
+        }
+        .FetchErr(id, _) if id == REQ_SUBMIT => {
+            if g.submitting { finish_result(mut g, false, "network") }
+        }
+        _ => {}
+    }
+    let mode = ui_mode_of(g)
+    if mode != g.ui_mode {
+        g.ui_mode = mode
+        g.ui_dirty = true
+    }
+    if g.ui_dirty {
+        g.ui_dirty = false
+        if mode == 2u8 && !g.submitting {
+            web.Cmds.focus_sel(mut cmds, "#gn-name-input")
+        }
+        return true
+    }
+    false
+}
+
+@export("bw_open")
+pub fn bw_open(_init_bytes: [u8]) -> u64 {
+    std.hot.box_new(web.IslandHost.new<Game, Msg>(Game.new()))
+}
+
+@export("bw_close")
+pub fn bw_close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<web.IslandHost<Game, Msg>>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("bw_mount")
+pub fn bw_mount(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    h.cmds.clear()
+    init(mut h.state, mut h.cmds)
+    let v = web.View.new<Msg>()
+    draw(h.state, mut v)
+    let n = h.mount(move v, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_resume")
+pub fn bw_resume(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    let v = web.View.new<Msg>()
+    draw(h.state, mut v)
+    let n = h.resume(move v, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_event")
+pub fn bw_event(handle: u64, slot: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    let val = std.text.from_utf8_lossy(payload)
+    let n = h.dispatch(slot, val, on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_notify")
+pub fn bw_notify(handle: u64, kind: u32, req_id: u32, payload: [u8], mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    let val = std.text.from_utf8_lossy(payload)
+    h.cmds.clear()
+    let dirty = notify(mut h.state, web.HostEvent.decode(kind, req_id, val), mut h.cmds)
+    let n = h.settle(dirty, on, draw, mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_flush")
+pub fn bw_flush(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<web.IslandHost<Game, Msg>>(handle) else { return 0u32 }
+    let n = h.flush(mut out)
+    let _ = std.hot.try_box_put<web.IslandHost<Game, Msg>>(handle, move h)
+    n
+}
+
+@export("bw_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x4257_4f50u32 {
+        let empty: [u8; 1] = [0u8]
+        let scratch: [u8; 256] = [0u8; 256]
+        let h = bw_open(empty)
+        let _ = bw_mount(h, mut scratch)
+        let _ = bw_resume(h, mut scratch)
+        let _ = bw_event(h, 0u32, empty, mut scratch)
+        let _ = bw_notify(h, 0u32, 0u32, empty, mut scratch)
+        let _ = bw_flush(h, mut scratch)
+        let _ = bw_close(h)
+    }
+    0x4257_4f50u32
+}

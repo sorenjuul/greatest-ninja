@@ -1,0 +1,287 @@
+namespace gn
+
+pub const SND_PUNCH: u32 = 1u32
+pub const SND_KICK: u32 = 2u32
+pub const SND_HIT_LIGHT: u32 = 3u32
+pub const SND_HIT_HEAVY: u32 = 4u32
+pub const SND_BLOCK: u32 = 5u32
+pub const SND_JUMP: u32 = 6u32
+pub const SND_LAND: u32 = 7u32
+pub const SND_SCORE: u32 = 8u32
+pub const SND_GONG: u32 = 9u32
+pub const SND_CHEER: u32 = 10u32
+pub const SND_WIN: u32 = 11u32
+pub const SND_LOSE: u32 = 12u32
+pub const SND_PROMOTE: u32 = 13u32
+pub const SND_BLIP: u32 = 14u32
+pub const SND_READY: u32 = 15u32
+pub const SND_MUSIC_FIGHT: u32 = 21u32
+
+pub const SND_SR: f32 = 16000.0
+pub const MUSIC_VOICE_FIGHT: u32 = 91u32
+
+@derive(Copy)
+struct Noise {
+    s: u64
+}
+
+fn noise_init(seed: u64) -> Noise {
+    Noise { s: seed | 1u64 }
+}
+
+fn noise_next(mut n: Noise) -> f32 {
+    let x = n.s
+    x ^= x << 13u64
+    x ^= x >> 7u64
+    x ^= x << 17u64
+    n.s = x
+    (x >> 40u64).to_f32() / 8388608.0 - 1.0
+}
+
+fn clampf(v: f32) -> f32 {
+    if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v }
+}
+
+fn sq(ph: f32) -> f32 {
+    if ph < 0.5 { 1.0 } else { -1.0 }
+}
+
+fn tri(ph: f32) -> f32 {
+    if ph < 0.25 { ph * 4.0 } else if ph < 0.75 { 2.0 - ph * 4.0 } else { ph * 4.0 - 4.0 }
+}
+
+fn snd_whoosh(dur_s: f32, f0: f32, f1: f32, gain: f32) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(0x12345u64)
+    let lp: f32 = 0.0
+    let nf = n.to_f32()
+    for i in 0..n {
+        let u = i.to_f32() / nf
+        let cut = f0 + (f1 - f0) * u
+        let a = 2.0 * std.f32.PI * cut / SND_SR
+        let ac = if a > 1.0 { 1.0 } else { a }
+        lp += ac * (noise_next(mut nz) - lp)
+        let s = std.f32.sin(std.f32.PI * u)
+        let env = std.f32.pow(s, 0.8)
+        out.push(clampf(lp * env * gain))
+    }
+    out
+}
+
+fn snd_hit(dur_s: f32, f_start: f32, f_end: f32, thump_gain: f32, noise_gain: f32, noise_decay: f32) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(0x9e3779b9u64)
+    let ph: f32 = 0.0
+    let lp: f32 = 0.0
+    let nf = n.to_f32()
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let u = i.to_f32() / nf
+        let f = f_start + (f_end - f_start) * u
+        ph += f / SND_SR
+        let th = std.f32.sin(2.0 * std.f32.PI * ph) * thump_gain * std.f32.exp(0.0 - t * 22.0)
+        let nraw = noise_next(mut nz)
+        lp += 0.35 * (nraw - lp)
+        let nzs = lp * noise_gain * std.f32.exp(0.0 - t * noise_decay)
+        out.push(clampf(th + nzs))
+    }
+    out
+}
+
+fn snd_sweep(dur_s: f32, f0: f32, f1: f32, gain: f32, square: bool) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nf = n.to_f32()
+    let ph: f32 = 0.0
+    for i in 0..n {
+        let u = i.to_f32() / nf
+        let f = f0 + (f1 - f0) * u
+        ph += f / SND_SR
+        if ph >= 1.0 { ph -= 1.0 }
+        let w = if square { sq(ph) } else { std.f32.sin(2.0 * std.f32.PI * ph) }
+        let env = std.f32.pow(std.f32.sin(std.f32.PI * u), 0.6)
+        out.push(clampf(w * env * gain))
+    }
+    out
+}
+
+fn snd_notes(freqs: [f32], note_s: f32, square: bool, gain: f32, decay: f32) -> Vec<f32> {
+    let count = freqs.len()
+    let total_s = note_s * count.to_f32()
+    let n = (total_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let ph: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let idx = (t / note_s).to_u64()
+        let local = t - note_s * idx.to_f32()
+        let s: f32 = 0.0
+        if idx < count {
+            let f = freqs[idx]
+            let att = 0.006
+            let env = if local < att { local / att } else { std.f32.exp(0.0 - (local - att) * decay) * (1.0 - local / note_s * 0.3) }
+            if local > note_s * 0.8 { env *= (note_s - local) / (note_s * 0.2) }
+            ph += f / SND_SR
+            if ph >= 1.0 { ph -= 1.0 }
+            let w = if square { sq(ph) } else { tri(ph) }
+            s = w * env * gain
+        }
+        out.push(clampf(s))
+    }
+    out
+}
+
+fn snd_gong(dur_s: f32, gain: f32) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(0x51ed5u64)
+    let lp: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let e = std.f32.exp(0.0 - t * 2.4)
+        let s: f32 = 0.0
+        s += std.f32.sin(2.0 * std.f32.PI * 174.6 * t) * 0.5
+        s += std.f32.sin(2.0 * std.f32.PI * 350.4 * t) * 0.25
+        s += std.f32.sin(2.0 * std.f32.PI * 524.0 * t) * 0.14
+        s += std.f32.sin(2.0 * std.f32.PI * 932.0 * t) * 0.07
+        lp += 0.5 * (noise_next(mut nz) - lp)
+        let strike = lp * std.f32.exp(0.0 - t * 35.0) * 0.6
+        out.push(clampf((s * e + strike) * gain))
+    }
+    out
+}
+
+fn snd_cheer(dur_s: f32, gain: f32) -> Vec<f32> {
+    let n = (dur_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nz = noise_init(0xc0ffeeu64)
+    let lp: f32 = 0.0
+    let lp2: f32 = 0.0
+    let nf = n.to_f32()
+    for i in 0..n {
+        let u = i.to_f32() / nf
+        let wob = 0.8 + 0.2 * std.f32.sin(2.0 * std.f32.PI * 3.0 * u)
+        let env = std.f32.pow(std.f32.sin(std.f32.PI * u), 0.9) * wob
+        let white = noise_next(mut nz)
+        lp += 0.18 * (white - lp)
+        lp2 += 0.05 * (white - lp2)
+        out.push(clampf((lp - lp2 * 0.6) * env * gain))
+    }
+    out
+}
+
+fn synth_music(step_ms: f32, bass: [f32], lead: [f32], lead_vol: f32, bass_vol: f32, hat_step: u64) -> Vec<f32> {
+    let steps = lead.len()
+    let step_s = step_ms / 1000.0
+    let total_s = step_s * steps.to_f32()
+    let n = (total_s * SND_SR).to_u64()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let ph_lead: f32 = 0.0
+    let ph_bass: f32 = 0.0
+    let ns: u64 = 0x1234567u64
+    for i in 0..n {
+        let t = i.to_f32() / SND_SR
+        let pos = t / step_s
+        let si = pos.to_u64() % steps
+        let frac = pos - std.f32.floor(pos)
+        let fl = lead[si]
+        let fb = bass[si % bass.len()]
+        let s: f32 = 0.0
+        if fl > 0.0 {
+            ph_lead += fl / SND_SR
+            if ph_lead >= 1.0 { ph_lead -= 1.0 }
+            let env = if frac < 0.02 { frac / 0.02 } else if frac < 0.85 { 1.0 - 0.35 * (frac - 0.02) / 0.83 } else { (1.0 - frac) / 0.15 * 0.65 }
+            s += sq(ph_lead) * env * lead_vol
+        }
+        if fb > 0.0 {
+            ph_bass += fb / SND_SR
+            if ph_bass >= 1.0 { ph_bass -= 1.0 }
+            let benv = if frac < 0.03 { frac / 0.03 } else { 1.0 - 0.5 * frac }
+            s += tri(ph_bass) * benv * bass_vol
+        }
+        if hat_step > 0u64 && si % hat_step == hat_step - 1u64 {
+            ns ^= ns << 13u64
+            ns ^= ns >> 7u64
+            ns ^= ns << 17u64
+            let nv = (ns >> 40u64).to_f32() / 8388608.0 - 1.0
+            s += nv * 0.5 * std.f32.exp(0.0 - frac * 36.0) * 0.16
+        }
+        out.push(clampf(s))
+    }
+    out
+}
+
+fn music_fight() -> Vec<f32> {
+    let bass: [f32; 32] = [
+        110.0, 164.81, 110.0, 164.81, 110.0, 164.81, 110.0, 164.81,
+        98.0, 146.83, 98.0, 146.83, 98.0, 146.83, 98.0, 146.83,
+        110.0, 164.81, 110.0, 164.81, 110.0, 164.81, 110.0, 164.81,
+        82.41, 123.47, 87.31, 130.81, 98.0, 146.83, 110.0, 164.81,
+    ]
+    let lead: [f32; 32] = [
+        440.0, 0.0, 440.0, 523.25, 587.33, 0.0, 523.25, 440.0,
+        392.0, 0.0, 392.0, 440.0, 523.25, 0.0, 440.0, 392.0,
+        440.0, 0.0, 440.0, 523.25, 659.25, 0.0, 587.33, 523.25,
+        493.88, 0.0, 440.0, 392.0, 329.63, 0.0, 392.0, 440.0,
+    ]
+    synth_music(125.0, bass, lead, 0.24, 0.36, 4u64)
+}
+
+pub fn sfx_play(mut g: Game, id: u32, gain: f32, rate: f32, pan: f32) {
+    if g.headless { return }
+    web.AudioBuf.play(mut g.audio, id, id, gain, rate, pan, false, 0.0)
+}
+
+pub fn music_start(mut g: Game, id: u32, voice: u32, gain: f32) {
+    if g.headless { return }
+    web.AudioBuf.stop(mut g.audio, MUSIC_VOICE_FIGHT, 0.05)
+    web.AudioBuf.play(mut g.audio, id, voice, gain, 1.0, 0.0, true, 0.0)
+}
+
+pub fn music_stop(mut g: Game, fade: f32) {
+    if g.headless { return }
+    web.AudioBuf.stop(mut g.audio, MUSIC_VOICE_FIGHT, fade)
+}
+
+pub fn load_all_sounds(mut g: Game) {
+    let s_punch = snd_whoosh(0.09, 4500.0, 800.0, 0.55)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_PUNCH, 16000u32, 1u16, s_punch.view_of())
+    let s_kick = snd_whoosh(0.15, 3200.0, 450.0, 0.6)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_KICK, 16000u32, 1u16, s_kick.view_of())
+    let s_hl = snd_hit(0.13, 220.0, 110.0, 0.75, 0.55, 40.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_HIT_LIGHT, 16000u32, 1u16, s_hl.view_of())
+    let s_hh = snd_hit(0.26, 130.0, 55.0, 0.95, 0.6, 22.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_HIT_HEAVY, 16000u32, 1u16, s_hh.view_of())
+    let s_block = snd_hit(0.08, 640.0, 400.0, 0.35, 0.3, 55.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_BLOCK, 16000u32, 1u16, s_block.view_of())
+    let s_jump = snd_sweep(0.13, 320.0, 680.0, 0.32, false)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_JUMP, 16000u32, 1u16, s_jump.view_of())
+    let s_land = snd_hit(0.09, 110.0, 60.0, 0.6, 0.2, 45.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_LAND, 16000u32, 1u16, s_land.view_of())
+    let score: [f32; 2] = [880.0, 1320.0]
+    let s_score = snd_notes(score, 0.07, true, 0.32, 12.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_SCORE, 16000u32, 1u16, s_score.view_of())
+    let s_gong = snd_gong(1.6, 0.8)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_GONG, 16000u32, 1u16, s_gong.view_of())
+    let s_cheer = snd_cheer(1.7, 0.5)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_CHEER, 16000u32, 1u16, s_cheer.view_of())
+    let win: [f32; 6] = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5]
+    let s_win = snd_notes(win, 0.13, true, 0.36, 8.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_WIN, 16000u32, 1u16, s_win.view_of())
+    let lose: [f32; 5] = [392.0, 349.23, 293.66, 261.63, 196.0]
+    let s_lose = snd_notes(lose, 0.17, false, 0.5, 5.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_LOSE, 16000u32, 1u16, s_lose.view_of())
+    let promote: [f32; 7] = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0]
+    let s_promote = snd_notes(promote, 0.085, true, 0.34, 7.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_PROMOTE, 16000u32, 1u16, s_promote.view_of())
+    let blip: [f32; 1] = [988.0]
+    let s_blip = snd_notes(blip, 0.055, true, 0.3, 30.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_BLIP, 16000u32, 1u16, s_blip.view_of())
+    let ready: [f32; 1] = [660.0]
+    let s_ready = snd_notes(ready, 0.11, true, 0.28, 20.0)
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_READY, 16000u32, 1u16, s_ready.view_of())
+    let m_fight = music_fight()
+    web.AudioBuf.load_pcm_f32(mut g.audio, SND_MUSIC_FIGHT, 16000u32, 1u16, m_fight.view_of())
+}

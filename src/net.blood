@@ -1,0 +1,266 @@
+namespace gn
+
+pub const REQ_CHALLENGE: u32 = 5u32
+pub const REQ_TOP: u32 = 6u32
+pub const REQ_SUBMIT: u32 = 7u32
+pub const REQ_NAME: u32 = 8u32
+
+/// "1234567" -> "1,234,567"
+pub fn fmt_score(n: u64) -> str {
+    let digits = "${n}"
+    let out = std.text.with_capacity(digits.len() + 4u64)
+    let len = digits.len()
+    let i = 0u64
+    while i < len {
+        if i > 0u64 && (len - i) % 3u64 == 0u64 { std.text.push(mut out, ",") }
+        let b = std.text.byte(digits, i)
+        if b >= 48u8 && b <= 57u8 { std.text.push_byte(mut out, b) }
+        i += 1u64
+    }
+    out
+}
+
+/// Uppercase A-Z 0-9 space _ - . only, at most 12 characters, never empty.
+pub fn sanitize_name(raw: str) -> str {
+    let src = std.text.trim(raw)
+    let out = std.text.with_capacity(12u64)
+    let n = 0u64
+    let i = 0u64
+    let len = src.len()
+    while i < len && n < 12u64 {
+        let b = std.text.byte(src, i)
+        let c = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+        if (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) {
+            std.text.push_byte(mut out, c)
+            n += 1u64
+        } else if c == 32u8 || c == 95u8 || c == 45u8 || c == 46u8 {
+            std.text.push_byte(mut out, c)
+            n += 1u64
+        }
+        i += 1u64
+    }
+    let t = std.text.trim_end(out)
+    if t.len() == 0u64 { "NINJA" } else { t }
+}
+
+pub fn split_by(s: str, sep: u8) -> Vec<str> {
+    let parts: Vec<str> = []
+    let cur = std.text.with_capacity(16u64)
+    let i = 0u64
+    let len = s.len()
+    while i < len {
+        let b = std.text.byte(s, i)
+        if b == sep {
+            parts.push(cur.clone())
+            std.text.clear(mut cur)
+        } else if b < 128u8 {
+            std.text.push_byte(mut cur, b)
+        }
+        i += 1u64
+    }
+    parts.push(cur.clone())
+    parts
+}
+
+/// Parses the `/api/top` text reply: `count N`, `cutoff S`, then `name|score|rank|cleared` lines.
+pub fn parse_top(mut g: Game, body: str) {
+    g.top_loaded = true
+    g.top_failed = false
+    g.top_count = 0u32
+    g.cutoff = 0u64
+    g.top_name = ""
+    g.top_score = 0u64
+    let lines = split_by(body, 10u8)
+    let saw_entry = false
+    for ln in lines {
+        let line = std.text.trim(ln)
+        if line.len() == 0u64 { continue }
+        let sp = split_by(line, 32u8)
+        if sp.len() >= 2u64 && sp[0] == "count" {
+            g.top_count = std.num.parse_u32(sp[1]) ?? 0u32
+        } else if sp.len() >= 2u64 && sp[0] == "cutoff" {
+            g.cutoff = std.num.parse_u64(sp[1]) ?? 0u64
+        } else if !saw_entry {
+            let cols = split_by(line, 124u8)
+            if cols.len() >= 2u64 {
+                saw_entry = true
+                g.top_name = cols[0].clone()
+                g.top_score = std.num.parse_u64(cols[1]) ?? 0u64
+            }
+        }
+    }
+}
+
+pub fn ui_mode_of(g: Game) -> u8 {
+    if g.phase == Phase.Title { 1u8 } else if g.phase == Phase.NameEntry { 2u8 } else { 0u8 }
+}
+
+pub fn result_reason_text(code: str) -> str {
+    if code == "notop" { "DID NOT MAKE THE TOP 100" }
+    else if code == "expired" || code == "used" { "THIS RUN HAS EXPIRED" }
+    else if code == "invalid" || code == "badreq" || code == "verify" { "SCORE COULD NOT BE VERIFIED" }
+    else if code == "network" { "NETWORK ERROR - TRY AGAIN LATER" }
+    else if code == "server" { "SERVER ERROR - TRY AGAIN LATER" }
+    else { "SCORE NOT ACCEPTED" }
+}
+
+pub fn to_title(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    g.phase = Phase.Title
+    g.phase_t = 0.0
+    g.rank = 0u64
+    g.have_challenge = false
+    g.cid = ""
+    g.seed = 0x1234abcd5678ef90u64
+    g.final_score = 0u64
+    g.run_score = 0u64
+    g.combo = 0u32
+    g.round_bonus = 0u64
+    g.bout_bonus = 0u64
+    g.online = false
+    g.qualified = false
+    g.run_over = false
+    g.run_cleared = false
+    g.recording = false
+    g.rec.clear()
+    g.submitting = false
+    g.result_ok = false
+    g.result_reason = ""
+    g.result_rank = 0u32
+    g.connecting = false
+    g.wins_p = 0u64
+    g.wins_o = 0u64
+    g.round = 0u64
+    g.score_p = 0u32
+    g.score_o = 0u32
+    g.ai = Ai {}
+    g.hitstop_t = 0.0
+    g.shake_t = 0.0
+    g.fight_flash_t = 0.0
+    g.particles.clear()
+    g.popups.clear()
+    reset_fighter(mut g.p, 330.0, 1.0)
+    reset_fighter(mut g.o, 630.0, -1.0)
+    g.p.scale = 1.0
+    g.p.speed_scale = 1.0
+    g.o.scale = 1.0
+    g.o.speed_scale = 1.0
+    g.stage = 1u32
+    g.ui_dirty = true
+    web.Cmds.fetch_get(mut cmds, REQ_TOP, "/api/top?limit=3")
+}
+
+pub fn on_challenge_reply(mut g: Game, reply: web.FetchReply) {
+    g.connecting = false
+    if g.phase != Phase.Title { return }
+    if reply.status != 200u32 {
+        g.offline = true
+        return
+    }
+    let cols = split_by(std.text.trim(reply.body), 32u8)
+    if cols.len() < 3u64 || cols[0] != "ok" {
+        g.offline = true
+        return
+    }
+    let seed = std.num.parse_u64(cols[2]) ?? 0u64
+    if seed == 0u64 || cols[1].len() == 0u64 {
+        g.offline = true
+        return
+    }
+    g.cid = cols[1].clone()
+    g.seed = seed
+    g.have_challenge = true
+    g.offline = false
+    g.confirm_edge = true
+}
+
+fn resend_submit(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    let b64 = std.enc.base64_str(g.rec.view_of(), std.enc.Base64.Standard)
+    let body = "{\"cid\":\"${g.cid}\",\"name\":\"${g.name}\",\"rec\":\"${b64}\"}"
+    web.Cmds.fetch_req(mut cmds, REQ_SUBMIT, "POST", "/api/submit", body)
+}
+
+pub fn start_submit(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.submitting || g.phase != Phase.NameEntry { return }
+    g.name = sanitize_name(g.name)
+    web.Cmds.storage_set(mut cmds, "gn_name", g.name)
+    g.submitting = true
+    g.ui_dirty = true
+    resend_submit(mut g, mut cmds)
+}
+
+pub fn skip_name(mut g: Game) {
+    if g.phase != Phase.NameEntry || g.submitting { return }
+    g.qualified = false
+    g.have_challenge = false
+    g.cid = ""
+    g.phase = if g.run_cleared { Phase.Victory } else { Phase.Defeat }
+    g.phase_t = 0.0
+    g.ui_dirty = true
+}
+
+pub fn finish_result(mut g: Game, ok: bool, reason: str) {
+    g.result_ok = ok
+    g.result_reason = reason.clone()
+    g.result_score = g.final_score
+    g.result_rank = 0u32
+    g.submitting = false
+    g.have_challenge = false
+    g.cid = ""
+    g.phase = Phase.Result
+    g.phase_t = 0.0
+    g.ui_dirty = true
+    sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
+}
+
+pub fn on_submit_reply(mut g: Game, mut cmds: web.Cmds<Msg>, reply: web.FetchReply) {
+    if !g.submitting { return }
+    if reply.status != 200u32 {
+        finish_result(mut g, false, "server")
+        return
+    }
+    let body = std.text.trim(reply.body)
+    if body == "MORE" {
+        let req = "{\"cid\":\"${g.cid}\"}"
+        web.Cmds.fetch_req(mut cmds, REQ_SUBMIT, "POST", "/api/continue", req)
+        return
+    }
+    if body == "RESTART" {
+        resend_submit(mut g, mut cmds)
+        return
+    }
+    if std.text.starts_with(body, "OK ") {
+        let cols = split_by(body, 32u8)
+        let rank = if cols.len() >= 2u64 { std.num.parse_u32(cols[1]) ?? 0u32 } else { 0u32 }
+        let score = if cols.len() >= 3u64 { std.num.parse_u64(cols[2]) ?? g.final_score } else { g.final_score }
+        g.result_ok = true
+        g.result_rank = rank
+        g.result_reason = ""
+        g.result_score = score
+        g.submitting = false
+        g.have_challenge = false
+        g.cid = ""
+        g.phase = Phase.Result
+        g.phase_t = 0.0
+        g.ui_dirty = true
+        sfx_play(mut g, SND_PROMOTE, 0.75, 1.0, 0.0)
+        return
+    }
+    if std.text.starts_with(body, "ERR ") {
+        let cols = split_by(body, 32u8)
+        let code = if cols.len() >= 2u64 { cols[1].clone() } else { "error" }
+        finish_result(mut g, false, code)
+        return
+    }
+    finish_result(mut g, false, "server")
+}
+
+pub fn process_wants(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.want_submit {
+        g.want_submit = false
+        start_submit(mut g, mut cmds)
+    }
+    if g.want_skip {
+        g.want_skip = false
+        skip_name(mut g)
+    }
+}

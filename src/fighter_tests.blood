@@ -1,0 +1,122 @@
+namespace gn
+
+test "high punch hits a standing opponent in range" {
+    let att = fighter_new(300.0, 1.0)
+    let def = fighter_new(370.0, -1.0)
+    att.action = Action.Attack
+    att.mv = Move.PunchHigh
+    att.move_t = 100.0
+    assert eval_hit(att, def) == HitResult.Clean
+    let far = Fighter { x: 460.0, ..def }
+    assert eval_hit(att, far) == HitResult.Miss
+}
+
+test "crouching dodges high attacks but not low ones" {
+    let att = fighter_new(300.0, 1.0)
+    let def = fighter_new(360.0, -1.0)
+    att.action = Action.Attack
+    att.mv = Move.PunchHigh
+    att.move_t = 100.0
+    let crouched = Fighter { action: Action.Crouch, ..def }
+    assert eval_hit(att, crouched) == HitResult.Miss
+    att.mv = Move.PunchLow
+    att.move_t = 80.0
+    assert eval_hit(att, crouched) == HitResult.Clean
+}
+
+test "block stops strikes but not sweeps" {
+    let att = fighter_new(300.0, 1.0)
+    let def = Fighter { x: 370.0, facing: -1.0, action: Action.Block }
+    att.action = Action.Attack
+    att.mv = Move.KickHigh
+    att.move_t = 150.0
+    assert eval_hit(att, def) == HitResult.Blocked
+    att.mv = Move.Sweep
+    att.move_t = 150.0
+    assert eval_hit(att, def) == HitResult.Knock
+}
+
+test "jumping clears low attacks and air attacks land as knockdowns" {
+    let att = fighter_new(300.0, 1.0)
+    let def = Fighter { x: 360.0, facing: -1.0, y: 70.0, action: Action.Jump }
+    att.action = Action.Attack
+    att.mv = Move.Sweep
+    att.move_t = 150.0
+    assert eval_hit(att, def) == HitResult.Miss
+    att.mv = Move.FlyKick
+    att.move_t = 200.0
+    assert eval_hit(att, def) == HitResult.Knock
+}
+
+test "a move only strikes inside its active window and once" {
+    let att = fighter_new(300.0, 1.0)
+    let def = fighter_new(370.0, -1.0)
+    att.action = Action.Attack
+    att.mv = Move.PunchHigh
+    att.move_t = 30.0
+    assert eval_hit(att, def) == HitResult.Miss
+    att.move_t = 100.0
+    assert eval_hit(att, def) == HitResult.Clean
+    att.hit_done = true
+    assert eval_hit(att, def) == HitResult.Miss
+    att.hit_done = false
+    att.move_t = 250.0
+    assert eval_hit(att, def) == HitResult.Miss
+}
+
+test "walking moves and jump arcs land back on the ground" {
+    let f = fighter_new(300.0, 1.0)
+    let walk = Intent { left: false, right: true, up: false, down: false, punch: false, kick: false, block: false }
+    for _ in 0..10 { step_fighter(mut f, walk, 8.0) }
+    assert f.x > 310.0 && f.action == Action.Walk
+    let jump = Intent { left: false, right: false, up: true, down: false, punch: false, kick: false, block: false }
+    step_fighter(mut f, jump, 8.0)
+    assert f.action == Action.Jump && f.vy > 0.0
+    let idle = intent_none()
+    let peak: f32 = 0.0
+    for _ in 0..140 {
+        step_fighter(mut f, idle, 8.0)
+        if f.y > peak { peak = f.y }
+    }
+    assert peak > 60.0
+    assert f.y == 0.0 && f.action == Action.Idle
+}
+
+test "attack input starts the right move for stance" {
+    let f = fighter_new(300.0, 1.0)
+    let high = Intent { left: false, right: false, up: false, down: false, punch: true, kick: false, block: false }
+    step_fighter(mut f, high, 8.0)
+    assert f.action == Action.Attack && f.mv == Move.PunchHigh
+    let g = fighter_new(300.0, 1.0)
+    let low = Intent { left: false, right: false, up: false, down: true, punch: false, kick: true, block: false }
+    step_fighter(mut g, low, 8.0)
+    assert g.action == Action.Attack && g.mv == Move.Sweep
+}
+
+test "rng is deterministic and spans the unit interval" {
+    let a = Rng.new(42u64)
+    let b = Rng.new(42u64)
+    let lo: f32 = 2.0
+    let hi: f32 = -1.0
+    for _ in 0..200 {
+        let x = rng_unit(mut a)
+        assert x == rng_unit(mut b)
+        if x < lo { lo = x }
+        if x > hi { hi = x }
+    }
+    assert lo >= 0.0 && hi < 1.0 && hi > 0.8 && lo < 0.2
+}
+
+test "a big fighter reaches further" {
+    let big = Fighter { x: 300.0, facing: 1.0, scale: 1.26 }
+    let def = Fighter { x: 408.0, facing: -1.0 }
+    big.action = Action.Attack
+    big.mv = Move.PunchHigh
+    big.move_t = 100.0
+    assert eval_hit(big, def) == HitResult.Clean
+    let norm = Fighter { x: 300.0, facing: 1.0 }
+    norm.action = Action.Attack
+    norm.mv = Move.PunchHigh
+    norm.move_t = 100.0
+    assert eval_hit(norm, def) == HitResult.Miss
+}

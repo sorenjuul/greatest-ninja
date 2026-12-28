@@ -1,0 +1,924 @@
+namespace gn
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Title, Intro, Ready, Fight, RoundEnd, MatchEnd, Defeat, Victory, NameEntry, Result }
+
+pub const SIM_STEP: f32 = 8.333334
+pub const TOP_MAX: u32 = 100u32
+pub const SCORE_HIT_POINT: u64 = 100u64
+pub const SCORE_COUNTER: u64 = 100u64
+pub const SCORE_KNOCKDOWN: u64 = 100u64
+pub const SCORE_BLOCK: u64 = 20u64
+pub const SCORE_COMBO_STEP: u64 = 50u64
+pub const COMBO_BONUS_CAP: u32 = 5u32
+pub const SCORE_ROUND_WIN: u64 = 500u64
+pub const SCORE_MARGIN: u64 = 100u64
+pub const SCORE_BOUT_BASE: u64 = 500u64
+pub const SCORE_BOUT_STEP: u64 = 500u64
+pub const SCORE_SWEEP: u64 = 250u64
+
+@derive(Copy)
+pub struct Input {
+    pub left: bool = false
+    pub right: bool = false
+    pub up: bool = false
+    pub down: bool = false
+    pub punch: bool = false
+    pub kick: bool = false
+    pub block: bool = false
+}
+
+@derive(Copy)
+pub struct Popup {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub t: f32 = 0.0
+    pub life: f32 = 750.0
+    pub kind: u8 = 1u8
+    pub score: u32 = 0u32
+    pub combo: u32 = 0u32
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub t: f32 = 0.0
+    pub life: f32 = 400.0
+    pub kind: u8 = 0u8
+    pub size: f32 = 3.0
+    pub col: u8 = 0u8
+}
+
+@derive(Copy)
+pub struct Ai {
+    pub think_t: f32 = 0.0
+    pub mode: u8 = 0u8
+    pub mode_t: f32 = 0.0
+    pub air_kick: bool = false
+}
+
+pub struct Game {
+    pub phase: Phase
+    pub phase_t: f32
+    pub time: f32
+    pub accum: f32
+    pub rank: u64
+    pub best: u64
+    pub round: u64
+    pub wins_p: u64
+    pub wins_o: u64
+    pub score_p: u32
+    pub score_o: u32
+    pub p: Fighter
+    pub o: Fighter
+    pub input: Input
+    pub punch_edge: bool
+    pub kick_edge: bool
+    pub up_edge: bool
+    pub confirm_edge: bool
+    pub ai: Ai
+    pub rng: Rng
+    pub particles: Vec<Particle>
+    pub popups: Vec<Popup>
+    pub shake_t: f32
+    pub shake_mag: f32
+    pub fight_flash_t: f32
+    pub hitstop_t: f32
+    pub winner: u8
+    pub match_winner: u8
+    pub stage: u32
+    pub muted: bool
+    pub audio_started: bool
+    pub audio: web.AudioBuf
+    pub vw: f32
+    pub vh: f32
+    pub dpr: f32
+    pub frames: u64
+    pub last_dt: f32
+    pub run_score: u64
+    pub final_score: u64
+    pub combo: u32
+    pub round_bonus: u64
+    pub bout_bonus: u64
+    pub run_over: bool
+    pub run_cleared: bool
+    pub qualified: bool
+    pub online: bool
+    pub headless: bool
+    pub recording: bool
+    pub rec: Vec<u8>
+    pub seed: u64
+    pub have_challenge: bool
+    pub offline: bool
+    pub connecting: bool
+    pub cid: str
+    pub top_count: u32
+    pub cutoff: u64
+    pub top_loaded: bool
+    pub top_failed: bool
+    pub top_name: str
+    pub top_score: u64
+    pub name: str
+    pub submitting: bool
+    pub result_ok: bool
+    pub result_rank: u32
+    pub result_reason: str
+    pub result_score: u64
+    pub ui_dirty: bool
+    pub ui_mode: u8
+    pub want_submit: bool
+    pub want_skip: bool
+    pub fx_rng: Rng
+}
+
+pub fn Game.new() -> Game {
+    Game {
+        phase: Phase.Title,
+        phase_t: 0.0,
+        time: 0.0,
+        accum: 0.0,
+        rank: 0u64,
+        best: 0u64,
+        round: 0u64,
+        wins_p: 0u64,
+        wins_o: 0u64,
+        score_p: 0u32,
+        score_o: 0u32,
+        p: fighter_new(330.0, 1.0),
+        o: fighter_new(630.0, -1.0),
+        input: Input {},
+        punch_edge: false,
+        kick_edge: false,
+        up_edge: false,
+        confirm_edge: false,
+        ai: Ai {},
+        rng: Rng.new(0x1234abcd5678ef90u64),
+        particles: [],
+        popups: [],
+        shake_t: 0.0,
+        shake_mag: 0.0,
+        fight_flash_t: 0.0,
+        hitstop_t: 0.0,
+        winner: 0u8,
+        match_winner: 0u8,
+        stage: 1u32,
+        muted: false,
+        audio_started: false,
+        audio: web.AudioBuf.new(),
+        vw: 960.0,
+        vh: 540.0,
+        dpr: 1.0,
+        frames: 0u64,
+        last_dt: 16.0,
+        run_score: 0u64,
+        final_score: 0u64,
+        combo: 0u32,
+        round_bonus: 0u64,
+        bout_bonus: 0u64,
+        run_over: false,
+        run_cleared: false,
+        qualified: false,
+        online: false,
+        headless: false,
+        recording: false,
+        rec: [],
+        seed: 0x1234abcd5678ef90u64,
+        have_challenge: false,
+        offline: false,
+        connecting: false,
+        cid: "",
+        top_count: 0u32,
+        cutoff: 0u64,
+        top_loaded: false,
+        top_failed: false,
+        top_name: "",
+        top_score: 0u64,
+        name: "NINJA",
+        submitting: false,
+        result_ok: false,
+        result_rank: 0u32,
+        result_reason: "",
+        result_score: 0u64,
+        ui_dirty: true,
+        ui_mode: 1u8,
+        want_submit: false,
+        want_skip: false,
+        fx_rng: Rng.new(0x9e3779b97f4a7c15u64),
+    }
+}
+
+pub fn start_audio(mut g: Game) {
+    if g.audio_started { return }
+    g.audio_started = true
+    web.AudioBuf.unlock(mut g.audio)
+    web.AudioBuf.set_master_gain(mut g.audio, 0.9)
+    if g.muted { web.AudioBuf.set_muted(mut g.audio, true) }
+    load_all_sounds(mut g)
+}
+
+pub fn start_bout(mut g: Game) {
+    g.wins_p = 0u64
+    g.wins_o = 0u64
+    g.round = 0u64
+    let rd = rank_def(g.rank)
+    g.stage = rd.stage
+    g.p.scale = 1.0
+    g.p.speed_scale = 1.0
+    g.o.scale = rd.size
+    g.o.speed_scale = if rd.size > 1.1 { 0.85 } else if rd.size < 0.9 { 1.12 } else if rd.size > 1.0 { 0.94 } else { 1.0 }
+    start_round(mut g)
+    g.phase = Phase.Intro
+    g.phase_t = 2100.0
+    g.winner = 0u8
+    g.match_winner = 0u8
+}
+
+/// Starts a fresh run: reseeds the gameplay RNG from the challenge seed and resets the score.
+/// The transcript recorder is armed by tick() before this runs, so it is not touched here.
+fn begin_run(mut g: Game) {
+    g.rng = Rng.new(g.seed)
+    g.run_score = 0u64
+    g.final_score = 0u64
+    g.combo = 0u32
+    g.round_bonus = 0u64
+    g.bout_bonus = 0u64
+    g.run_over = false
+    g.run_cleared = false
+    g.qualified = false
+    g.online = g.have_challenge && !g.headless
+}
+
+/// Ends the run (defeat or clearing the ladder): banks the score and decides whether the
+/// player gets to submit to the top 100.
+fn finish_run(mut g: Game, cleared: bool) {
+    g.final_score = g.run_score
+    g.run_cleared = cleared
+    g.run_over = true
+    g.recording = false
+    g.qualified = g.online && g.final_score > 0u64 && (g.top_count < TOP_MAX || g.final_score > g.cutoff)
+    if g.qualified {
+        g.phase = Phase.NameEntry
+        g.phase_t = 0.0
+        g.ui_dirty = true
+        sfx_play(mut g, SND_PROMOTE, 0.72, 1.0, 0.0)
+    } else {
+        g.phase = if cleared { Phase.Victory } else { Phase.Defeat }
+        g.phase_t = 0.0
+    }
+}
+
+pub fn start_round(mut g: Game) {
+    g.score_p = 0u32
+    g.score_o = 0u32
+    g.combo = 0u32
+    g.round_bonus = 0u64
+    reset_fighter(mut g.p, 330.0, 1.0)
+    reset_fighter(mut g.o, 630.0, -1.0)
+    g.particles.clear()
+    g.popups.clear()
+    g.winner = 0u8
+    g.hitstop_t = 0.0
+    g.fight_flash_t = 0.0
+    g.shake_t = 0.0
+    g.ai = Ai {}
+    g.phase = Phase.Ready
+    g.phase_t = 1000.0
+    sfx_play(mut g, SND_READY, 0.6, 1.0, 0.0)
+}
+
+pub fn step_game(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
+    g.frames += 1u64
+    g.last_dt = dt
+    let clamped = if dt > 60.0 { 60.0 } else if dt < 0.0 { 0.0 } else { dt }
+    g.accum += clamped
+    let guard: u32 = 0u32
+    while g.accum >= SIM_STEP && guard < 12u32 {
+        g.accum -= SIM_STEP
+        guard += 1u32
+        tick(mut g, SIM_STEP, mut cmds)
+    }
+    if g.accum > 50.0 { g.accum = 0.0 }
+}
+
+/// One byte of player input for the replay transcript: held flags and press edges.
+pub fn input_byte(g: Game) -> u8 {
+    let b: u8 = 0u8
+    if g.input.left { b |= 1u8 }
+    if g.input.right { b |= 2u8 }
+    if g.input.down { b |= 4u8 }
+    if g.input.block { b |= 8u8 }
+    if g.up_edge { b |= 16u8 }
+    if g.punch_edge { b |= 32u8 }
+    if g.kick_edge { b |= 64u8 }
+    if g.confirm_edge { b |= 128u8 }
+    b
+}
+
+pub fn apply_input_byte(mut g: Game, b: u8) {
+    g.input.left = (b & 1u8) != 0u8
+    g.input.right = (b & 2u8) != 0u8
+    g.input.down = (b & 4u8) != 0u8
+    g.input.block = (b & 8u8) != 0u8
+    g.input.up = false
+    g.input.punch = false
+    g.input.kick = false
+    g.up_edge = (b & 16u8) != 0u8
+    g.punch_edge = (b & 32u8) != 0u8
+    g.kick_edge = (b & 64u8) != 0u8
+    g.confirm_edge = (b & 128u8) != 0u8
+}
+
+fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
+    g.time += dt
+    let may_start = g.phase == Phase.Title && g.confirm_edge && (g.headless || g.have_challenge || g.offline)
+    if !g.recording && may_start {
+        g.recording = true
+        g.rec.clear()
+    }
+    if g.recording && !g.headless {
+        g.rec.push(input_byte(g))
+    }
+    if g.shake_t > 0.0 { g.shake_t -= dt }
+    if g.fight_flash_t > 0.0 { g.fight_flash_t -= dt }
+    if !g.headless { step_fx(mut g, dt) }
+
+    match g.phase {
+        .Title => {
+            step_fighter(mut g.p, intent_none(), dt)
+            step_fighter(mut g.o, intent_none(), dt)
+            if g.confirm_edge {
+                g.confirm_edge = false
+                if g.headless || g.have_challenge || g.offline {
+                    g.rank = 0u64
+                    begin_run(mut g)
+                    music_stop(mut g, 0.1)
+                    sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
+                    start_bout(mut g)
+                } else if !g.connecting {
+                    g.connecting = true
+                    web.Cmds.fetch_req(mut cmds, REQ_CHALLENGE, "POST", "/api/start", "")
+                }
+            }
+        }
+        .Intro => {
+            g.phase_t -= dt
+            step_fighter(mut g.p, intent_none(), dt)
+            step_fighter(mut g.o, intent_none(), dt)
+            separate_fighters(mut g)
+            if g.phase_t <= 0.0 {
+                g.phase = Phase.Ready
+                g.phase_t = 1000.0
+                sfx_play(mut g, SND_READY, 0.6, 1.0, 0.0)
+            }
+        }
+        .Ready => {
+            g.phase_t -= dt
+            step_fighter(mut g.p, intent_none(), dt)
+            step_fighter(mut g.o, intent_none(), dt)
+            separate_fighters(mut g)
+            if g.phase_t <= 0.0 {
+                g.phase = Phase.Fight
+                g.fight_flash_t = 520.0
+                sfx_play(mut g, SND_GONG, 0.85, 1.0, 0.0)
+                music_start(mut g, SND_MUSIC_FIGHT, MUSIC_VOICE_FIGHT, 0.5)
+            }
+        }
+        .Fight => {
+            if g.hitstop_t > 0.0 {
+                g.hitstop_t -= dt
+            } else {
+                let pi = player_intent(g)
+                let oi = ai_step(mut g, dt)
+                step_fighter(mut g.p, pi, dt)
+                step_fighter(mut g.o, oi, dt)
+                separate_fighters(mut g)
+                resolve_hits(mut g)
+                if g.score_p >= ROUND_POINTS || g.score_o >= ROUND_POINTS {
+                    end_round(mut g)
+                }
+            }
+        }
+        .RoundEnd => {
+            g.phase_t -= dt
+            step_fighter(mut g.p, intent_none(), dt)
+            step_fighter(mut g.o, intent_none(), dt)
+            separate_fighters(mut g)
+            if g.phase_t <= 0.0 {
+                if g.wins_p >= ROUNDS_TO_WIN || g.wins_o >= ROUNDS_TO_WIN {
+                    g.match_winner = if g.wins_p >= ROUNDS_TO_WIN { 1u8 } else { 2u8 }
+                    g.phase = Phase.MatchEnd
+                    g.phase_t = 2300.0
+                    if g.match_winner == 1u8 {
+                        sfx_play(mut g, SND_WIN, 0.7, 1.0, 0.0)
+                    } else {
+                        sfx_play(mut g, SND_LOSE, 0.8, 1.0, 0.0)
+                    }
+                } else {
+                    g.round += 1u64
+                    start_round(mut g)
+                }
+            }
+        }
+        .MatchEnd => {
+            g.phase_t -= dt
+            if g.phase_t <= 0.0 {
+                if g.match_winner == 1u8 {
+                    g.bout_bonus = SCORE_BOUT_BASE + SCORE_BOUT_STEP * (g.rank + 1u64) + (if g.wins_o == 0u64 { SCORE_SWEEP } else { 0u64 })
+                    g.run_score += g.bout_bonus
+                    g.rank += 1u64
+                    if g.rank > g.best {
+                        g.best = g.rank
+                        let b = "${g.best}"
+                        web.Cmds.storage_set(mut cmds, "gn_best", b)
+                    }
+                    if g.rank >= LADDER_LEN {
+                        finish_run(mut g, true)
+                        sfx_play(mut g, SND_PROMOTE, 0.75, 1.0, 0.0)
+                    } else {
+                        sfx_play(mut g, SND_PROMOTE, 0.75, 1.0, 0.0)
+                        start_bout(mut g)
+                    }
+                } else {
+                    finish_run(mut g, false)
+                    sfx_play(mut g, SND_LOSE, 0.9, 1.0, 0.0)
+                }
+            }
+        }
+        .Defeat => {
+            if g.confirm_edge {
+                g.confirm_edge = false
+                sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
+                to_title(mut g, mut cmds)
+            }
+        }
+        .Victory => {
+            if g.confirm_edge {
+                g.confirm_edge = false
+                sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
+                to_title(mut g, mut cmds)
+            }
+        }
+        .Result => {
+            if g.confirm_edge {
+                g.confirm_edge = false
+                sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
+                to_title(mut g, mut cmds)
+            }
+        }
+        .NameEntry => {}
+    }
+    g.punch_edge = false
+    g.kick_edge = false
+    g.up_edge = false
+    g.confirm_edge = false
+}
+
+fn player_intent(g: Game) -> Intent {
+    Intent {
+        left: g.input.left,
+        right: g.input.right,
+        up: g.up_edge,
+        down: g.input.down,
+        punch: g.punch_edge,
+        kick: g.kick_edge,
+        block: g.input.block,
+    }
+}
+
+fn separate_fighters(mut g: Game) {
+    let min_gap = MIN_GAP + (g.o.scale - 1.0) * 34.0
+    let dx = g.o.x - g.p.x
+    if dx < min_gap {
+        let push = (min_gap - dx) * 0.5
+        g.p.x -= push
+        g.o.x += push
+    }
+    clamp_fighter(mut g.p)
+    clamp_fighter(mut g.o)
+    let dx2 = g.o.x - g.p.x
+    if dx2 < min_gap {
+        g.o.x = g.p.x + min_gap
+        if g.o.x > MAX_X {
+            g.o.x = MAX_X
+            g.p.x = g.o.x - min_gap
+        }
+    }
+    g.p.facing = 1.0
+    g.o.facing = -1.0
+}
+
+fn resolve_hits(mut g: Game) {
+    let rp = eval_hit(g.p, g.o)
+    let ro = eval_hit(g.o, g.p)
+    let mp = g.p.mv
+    let mo = g.o.mv
+    if rp != HitResult.Miss { apply_hit(mut g, true, rp, mp) }
+    if ro != HitResult.Miss { apply_hit(mut g, false, ro, mo) }
+}
+
+fn add_popup(mut g: Game, x: f32, y: f32, kind: u8) {
+    if g.headless { return }
+    g.popups.push(Popup { x: x, y: y, t: 0.0, life: 750.0, kind: kind })
+}
+
+fn add_popup_score(mut g: Game, x: f32, y: f32, kind: u8, score: u32, combo: u32) {
+    if g.headless { return }
+    g.popups.push(Popup { x: x, y: y, t: 0.0, life: 750.0, kind: kind, score: score, combo: combo })
+}
+
+fn spawn_sparks(mut g: Game, x: f32, y: f32, count: u32, col: u8) {
+    if g.headless { return }
+    for _ in 0..count.to_u64() {
+        let a = rng_unit(mut g.fx_rng) * 6.283185
+        let sp = rng_range(mut g.fx_rng, 60.0, 340.0)
+        g.particles.push(Particle {
+            x: x, y: y,
+            vx: std.f32.cos(a) * sp,
+            vy: std.f32.sin(a) * sp - 50.0,
+            t: 0.0,
+            life: rng_range(mut g.fx_rng, 200.0, 520.0),
+            kind: 0u8,
+            size: rng_range(mut g.fx_rng, 2.0, 5.0),
+            col: col,
+        })
+    }
+}
+
+fn spawn_dust(mut g: Game, x: f32, count: u32) {
+    if g.headless { return }
+    for _ in 0..count.to_u64() {
+        g.particles.push(Particle {
+            x: x + rng_range(mut g.fx_rng, -16.0, 16.0),
+            y: GROUND_Y - 4.0,
+            vx: rng_range(mut g.fx_rng, -55.0, 55.0),
+            vy: rng_range(mut g.fx_rng, -70.0, -20.0),
+            t: 0.0,
+            life: rng_range(mut g.fx_rng, 260.0, 480.0),
+            kind: 1u8,
+            size: rng_range(mut g.fx_rng, 3.0, 7.0),
+            col: 1u8,
+        })
+    }
+}
+
+priv fn score_hit(mut g: Game, pts: u32, counter: bool, knock: bool) -> u32 {
+    g.combo += 1u32
+    let step = if g.combo > 1u32 { g.combo - 1u32 } else { 0u32 }
+    let capped = if step > COMBO_BONUS_CAP { COMBO_BONUS_CAP } else { step }
+    let gain = SCORE_HIT_POINT * pts.to_u64() + SCORE_COMBO_STEP * capped.to_u64()
+        + (if counter { SCORE_COUNTER } else { 0u64 })
+        + (if knock { SCORE_KNOCKDOWN } else { 0u64 })
+    g.run_score += gain
+    gain.to_u32()
+}
+
+fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
+    let md = move_def(mv)
+    let dir: f32 = if attacker_is_player { 1.0 } else { -1.0 }
+    if attacker_is_player { g.p.hit_done = true } else { g.o.hit_done = true }
+    let contact_x = if attacker_is_player { g.o.x } else { g.p.x }
+    let contact_y = if attacker_is_player { g.o.y } else { g.p.y }
+    if res == HitResult.Blocked {
+        if attacker_is_player {
+            g.o.x += dir * 14.0
+            g.p.x -= dir * 5.0
+            g.run_score += SCORE_BLOCK
+            add_popup_score(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8, SCORE_BLOCK.to_u32(), 0u32)
+        } else {
+            g.p.x += dir * 14.0
+            g.o.x -= dir * 5.0
+            add_popup(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8)
+        }
+        spawn_sparks(mut g, contact_x, GROUND_Y - 96.0 - contact_y, 6u32, 1u8)
+        sfx_play(mut g, SND_BLOCK, 0.8, 1.0, 0.0)
+        g.shake_t = 90.0
+        g.shake_mag = 2.0
+        g.hitstop_t = 18.0
+        return
+    }
+    let pts = md.points
+    if attacker_is_player {
+        g.score_p += pts
+    } else {
+        g.score_o += pts
+        g.combo = 0u32
+    }
+    let gain: u32 = if attacker_is_player { score_hit(mut g, pts, g.o.action == Action.Attack, res == HitResult.Knock) } else { 0u32 }
+    if res == HitResult.Knock {
+        if attacker_is_player {
+            g.o.action = Action.Down
+            g.o.down_t = 900.0
+            g.o.mv = Move.None
+            g.o.move_t = 0.0
+            g.o.vx = dir * 250.0
+            g.o.vy = 215.0
+            if g.o.y < 24.0 { g.o.y = 24.0 }
+            g.o.crouching = false
+            g.o.blocking = false
+        } else {
+            g.p.action = Action.Down
+            g.p.down_t = 900.0
+            g.p.mv = Move.None
+            g.p.move_t = 0.0
+            g.p.vx = dir * 250.0
+            g.p.vy = 215.0
+            if g.p.y < 24.0 { g.p.y = 24.0 }
+            g.p.crouching = false
+            g.p.blocking = false
+        }
+        add_popup(mut g, contact_x + dir * 12.0, GROUND_Y - 150.0 - contact_y, 4u8)
+        if attacker_is_player {
+            add_popup_score(mut g, contact_x + dir * 12.0, GROUND_Y - 188.0 - contact_y, 5u8, gain, g.combo)
+        }
+        spawn_sparks(mut g, contact_x, GROUND_Y - 44.0 - contact_y, 14u32, 0u8)
+        sfx_play(mut g, SND_HIT_HEAVY, 0.9, 1.0, 0.0)
+        g.hitstop_t = 85.0
+        g.shake_t = 260.0
+        g.shake_mag = 10.0
+    } else {
+        if attacker_is_player {
+            g.o.action = Action.Hit
+            g.o.stun_t = 260.0
+            g.o.vx = dir * 120.0
+            g.o.mv = Move.None
+            g.o.move_t = 0.0
+            g.o.crouching = false
+            g.o.blocking = false
+        } else {
+            g.p.action = Action.Hit
+            g.p.stun_t = 260.0
+            g.p.vx = dir * 120.0
+            g.p.mv = Move.None
+            g.p.move_t = 0.0
+            g.p.crouching = false
+            g.p.blocking = false
+        }
+        if attacker_is_player {
+            add_popup_score(mut g, contact_x + dir * 10.0, GROUND_Y - 162.0 - contact_y, 5u8, gain, g.combo)
+        } else {
+            let pk: u8 = if pts >= 2u32 { 2u8 } else { 1u8 }
+            add_popup(mut g, contact_x + dir * 10.0, GROUND_Y - 162.0 - contact_y, pk)
+        }
+        spawn_sparks(mut g, contact_x, GROUND_Y - 100.0 - contact_y, 9u32, 0u8)
+        if pts >= 2u32 {
+            sfx_play(mut g, SND_HIT_HEAVY, 0.8, 1.0, 0.0)
+        } else {
+            sfx_play(mut g, SND_HIT_LIGHT, 0.9, 1.0, 0.0)
+        }
+        g.shake_t = 180.0
+        g.shake_mag = if pts >= 2u32 { 7.0 } else { 4.0 }
+        g.hitstop_t = 50.0
+    }
+    sfx_play(mut g, SND_SCORE, 0.4, 1.0, 0.0)
+}
+
+fn end_round(mut g: Game) {
+    g.winner = if g.score_p >= ROUND_POINTS { 1u8 } else { 2u8 }
+    if g.winner == 1u8 {
+        g.wins_p += 1u64
+        let margin = (ROUND_POINTS - g.score_o).to_u64()
+        g.round_bonus = SCORE_ROUND_WIN + SCORE_MARGIN * margin
+        g.run_score += g.round_bonus
+        g.p.action = Action.Victory
+        g.p.mv = Move.None
+        g.p.crouching = false
+        g.p.blocking = false
+        if g.o.action != Action.Down { g.o.action = Action.Defeat }
+    } else {
+        g.wins_o += 1u64
+        g.o.action = Action.Victory
+        g.o.mv = Move.None
+        g.o.crouching = false
+        g.o.blocking = false
+        if g.p.action != Action.Down { g.p.action = Action.Defeat }
+    }
+    g.combo = 0u32
+    g.phase = Phase.RoundEnd
+    g.phase_t = 2000.0
+    g.hitstop_t = 0.0
+    g.popups.clear()
+    music_stop(mut g, 0.2)
+    sfx_play(mut g, SND_GONG, 0.9, 1.0, 0.0)
+    sfx_play(mut g, SND_CHEER, 0.55, 1.0, 0.0)
+}
+
+fn step_fx(mut g: Game, dt: f32) {
+    let s = dt / 1000.0
+    if g.particles.len() > 0u64 {
+        for p in mut g.particles {
+            p.t += dt
+            if p.kind == 0u8 {
+                p.vy += 900.0 * s
+                p.x += p.vx * s
+                p.y += p.vy * s
+                if p.y > GROUND_Y - 2.0 {
+                    p.y = GROUND_Y - 2.0
+                    p.vy = -p.vy * 0.25
+                    p.vx *= 0.6
+                }
+            } else {
+                p.x += p.vx * s
+                p.y += p.vy * s
+                p.vx -= p.vx * s * 2.5
+                p.vy -= p.vy * s * 2.5
+            }
+        }
+        g.particles.retain { p => p.t < p.life }
+    }
+    if g.popups.len() > 0u64 {
+        for p in mut g.popups { p.t += dt }
+        g.popups.retain { p => p.t < p.life }
+    }
+}
+
+fn ai_step(mut g: Game, dt: f32) -> Intent {
+    let rd = rank_def(g.rank)
+    let sa = style_ai(rd.style)
+    let sz = g.o.scale
+    let rp = 92.0 * sz
+    let rpw = 84.0 * sz
+    let rk = 112.0 * sz
+    let rs = 106.0 * sz
+    let inp = intent_none()
+    g.ai.think_t -= dt
+    if g.ai.mode_t > 0.0 { g.ai.mode_t -= dt } else { g.ai.mode = 0u8 }
+    let gap = std.f32.abs(g.o.x - g.p.x)
+    let player_left = g.p.x < g.o.x
+
+    if g.ai.mode == 3u8 {
+        inp.block = true
+    } else if g.ai.mode == 1u8 {
+        if gap > sa.standoff * sz {
+            if player_left { inp.left = true } else { inp.right = true }
+        }
+    } else if g.ai.mode == 2u8 {
+        if player_left { inp.right = true } else { inp.left = true }
+    } else if g.ai.mode == 4u8 {
+        if can_act(g.o) && g.ai.mode_t > 0.0 {
+            inp.up = true
+            g.ai.mode = 5u8
+        }
+    } else if g.ai.mode == 5u8 {
+        if g.o.action == Action.Jump || g.o.action == Action.Attack {
+            if player_left { inp.left = true } else { inp.right = true }
+            if g.o.y > 16.0 && gap < 122.0 * sz && g.o.action == Action.Jump {
+                if g.ai.air_kick { inp.kick = true } else { inp.punch = true }
+            }
+        } else if g.o.action != Action.Recover {
+            g.ai.mode = 0u8
+            g.ai.mode_t = 0.0
+        }
+    }
+
+    if g.ai.think_t <= 0.0 {
+        g.ai.think_t = rd.think_ms * sa.think_scale * rng_range(mut g.rng, 0.80, 1.30)
+        if can_act(g.o) {
+            let pmd = move_def(g.p.mv)
+            let p_total = pmd.startup + pmd.active + pmd.recovery
+            let player_attacking = g.p.action == Action.Attack && g.p.move_t < pmd.startup + pmd.active + 40.0
+            let player_recovering = g.p.action == Action.Hit || g.p.action == Action.Recover || g.p.action == Action.Down || (g.p.action == Action.Attack && g.p.move_t >= p_total * 0.55)
+            if player_attacking && gap < 150.0 * sz && rng_chance(mut g.rng, rd.block) {
+                g.ai.mode = 3u8
+                g.ai.mode_t = rng_range(mut g.rng, 240.0, 470.0)
+                inp.block = true
+            } else if player_recovering && gap > 66.0 * sz && gap < 210.0 * sz && rng_chance(mut g.rng, 0.72) {
+                g.ai.mode = 1u8
+                g.ai.mode_t = 130.0
+                if player_left { inp.left = true } else { inp.right = true }
+                g.ai.think_t = 70.0
+            } else if gap > 128.0 * sz {
+                if rng_chance(mut g.rng, sa.jump_in + 0.08 * rd.skill) && gap < 250.0 {
+                    g.ai.mode = 4u8
+                    g.ai.mode_t = 650.0
+                    g.ai.air_kick = rng_chance(mut g.rng, sa.air_kick_p)
+                } else {
+                    g.ai.mode = 1u8
+                    g.ai.mode_t = rng_range(mut g.rng, 170.0, 380.0)
+                }
+            } else if gap < 64.0 * sz && rng_chance(mut g.rng, sa.retreat) {
+                g.ai.mode = 2u8
+                g.ai.mode_t = rng_range(mut g.rng, 140.0, 260.0)
+            } else {
+                let ph = sa.w_punch_high
+                let pl = sa.w_punch_low
+                let kh = sa.w_kick_high
+                let sw = sa.w_sweep
+                if gap > rp { ph = 0.0 }
+                if gap > rpw { pl = 0.0 }
+                if gap > rk { kh = 0.0 }
+                if gap > rs { sw = 0.0 }
+                let total = ph + pl + kh + sw
+                if total > 0.0 && rng_chance(mut g.rng, rd.attack) {
+                    let roll = rng_unit(mut g.rng) * total
+                    if roll < ph {
+                        inp.punch = true
+                    } else if roll < ph + pl {
+                        inp.punch = true
+                        inp.down = true
+                    } else if roll < ph + pl + kh {
+                        inp.kick = true
+                    } else {
+                        inp.kick = true
+                        inp.down = true
+                    }
+                    g.ai.think_t = rng_range(mut g.rng, 110.0, 220.0) * sa.think_scale
+                } else if rng_chance(mut g.rng, 0.35) {
+                    g.ai.mode = 3u8
+                    g.ai.mode_t = rng_range(mut g.rng, 200.0, 380.0)
+                    inp.block = true
+                } else {
+                    g.ai.mode = 1u8
+                    g.ai.mode_t = rng_range(mut g.rng, 160.0, 320.0)
+                }
+            }
+        }
+    }
+    inp
+}
+
+pub fn input_key(mut g: Game, code: str, down: bool) {
+    if code == "ArrowLeft" || code == "KeyA" { g.input.left = down }
+    else if code == "ArrowRight" || code == "KeyD" { g.input.right = down }
+    else if code == "ArrowDown" || code == "KeyS" { g.input.down = down }
+    else if code == "KeyL" || code == "KeyC" || code == "ShiftLeft" || code == "ShiftRight" { g.input.block = down }
+    if down {
+        if code == "ArrowUp" || code == "KeyW" {
+            g.input.up = true
+            g.up_edge = true
+        } else if code == "KeyJ" || code == "KeyZ" {
+            g.input.punch = true
+            g.punch_edge = true
+        } else if code == "KeyK" || code == "KeyX" {
+            g.input.kick = true
+            g.kick_edge = true
+        }
+    } else {
+        if code == "ArrowUp" || code == "KeyW" { g.input.up = false }
+        else if code == "KeyJ" || code == "KeyZ" { g.input.punch = false }
+        else if code == "KeyK" || code == "KeyX" { g.input.kick = false }
+    }
+}
+
+pub fn game_key_down(mut g: Game, ke: web.KeyEvent) {
+    start_audio(mut g)
+    if g.phase == Phase.NameEntry {
+        if ke.repeat { return }
+        if ke.code == "Enter" || ke.code == "NumpadEnter" { g.want_submit = true }
+        else if ke.code == "Escape" { g.want_skip = true }
+        return
+    }
+    if ke.repeat { return }
+    if ke.code == "Enter" || ke.code == "NumpadEnter" || ke.code == "Space" {
+        g.confirm_edge = true
+        return
+    }
+    if ke.code == "KeyM" {
+        g.muted = !g.muted
+        web.AudioBuf.set_muted(mut g.audio, g.muted)
+        return
+    }
+    input_key(mut g, ke.code, true)
+}
+
+pub fn game_key_up(mut g: Game, ke: web.KeyEvent) {
+    input_key(mut g, ke.code, false)
+}
+
+pub fn game_button(mut g: Game, which: u8, down: bool) {
+    if down { start_audio(mut g) }
+    if which == 0u8 {
+        g.input.left = down
+    } else if which == 1u8 {
+        g.input.right = down
+    } else if which == 2u8 {
+        g.input.up = down
+        if down { g.up_edge = true }
+    } else if which == 3u8 {
+        g.input.down = down
+    } else if which == 4u8 {
+        g.input.punch = down
+        if down { g.punch_edge = true }
+    } else if which == 5u8 {
+        g.input.kick = down
+        if down { g.kick_edge = true }
+    } else if which == 6u8 {
+        g.input.block = down
+    } else if which == 7u8 {
+        if down { g.want_submit = true }
+    } else {
+        if down { g.want_skip = true }
+    }
+}
+
+pub fn game_confirm(mut g: Game) {
+    start_audio(mut g)
+    if g.phase == Phase.NameEntry || g.phase == Phase.Result { return }
+    g.confirm_edge = true
+}
+
+pub fn game_blur(mut g: Game) {
+    g.input = Input {}
+}

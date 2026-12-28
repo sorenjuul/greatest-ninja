@@ -1,0 +1,301 @@
+namespace gn
+
+pub const GROUND_Y: f32 = 456.0
+pub const STAGE_W: f32 = 960.0
+pub const STAGE_H: f32 = 540.0
+pub const MIN_X: f32 = 92.0
+pub const MAX_X: f32 = 868.0
+pub const MIN_GAP: f32 = 54.0
+pub const ROUND_POINTS: u32 = 6u32
+pub const ROUNDS_TO_WIN: u64 = 2u64
+pub const GRAVITY: f32 = 1500.0
+pub const JUMP_VY: f32 = 560.0
+pub const WALK_SPEED: f32 = 165.0
+pub const AIR_SPEED: f32 = 150.0
+
+pub const H_HIGH: u8 = 0u8
+pub const H_MID: u8 = 1u8
+pub const H_LOW: u8 = 2u8
+
+@derive(Copy, Eq, Show)
+pub enum Action { Idle, Walk, Crouch, Jump, Attack, Block, Hit, Down, Recover, Victory, Defeat }
+
+@derive(Copy, Eq, Show)
+pub enum Move { None, PunchHigh, PunchLow, KickHigh, Sweep, FlyKick, FlyPunch }
+
+@derive(Copy, Eq, Show)
+pub enum HitResult { Miss, Blocked, Clean, Knock }
+
+@derive(Copy)
+pub struct MoveDef {
+    pub points: u32
+    pub startup: f32
+    pub active: f32
+    pub recovery: f32
+    pub reach: f32
+    pub height: u8
+    pub knockdown: bool
+    pub air: bool
+}
+
+pub fn move_def(m: Move) -> MoveDef {
+    match m {
+        .None => MoveDef { points: 0u32, startup: 0.0, active: 0.0, recovery: 0.0, reach: 0.0, height: H_MID, knockdown: false, air: false },
+        .PunchHigh => MoveDef { points: 2u32, startup: 70.0, active: 80.0, recovery: 150.0, reach: 92.0, height: H_HIGH, knockdown: false, air: false },
+        .PunchLow => MoveDef { points: 1u32, startup: 60.0, active: 70.0, recovery: 120.0, reach: 84.0, height: H_LOW, knockdown: false, air: false },
+        .KickHigh => MoveDef { points: 2u32, startup: 120.0, active: 95.0, recovery: 210.0, reach: 112.0, height: H_HIGH, knockdown: false, air: false },
+        .Sweep => MoveDef { points: 1u32, startup: 115.0, active: 110.0, recovery: 250.0, reach: 106.0, height: H_LOW, knockdown: true, air: false },
+        .FlyKick => MoveDef { points: 2u32, startup: 80.0, active: 900.0, recovery: 190.0, reach: 104.0, height: H_MID, knockdown: true, air: true },
+        .FlyPunch => MoveDef { points: 1u32, startup: 60.0, active: 900.0, recovery: 140.0, reach: 84.0, height: H_MID, knockdown: false, air: true },
+    }
+}
+
+@derive(Copy)
+pub struct Intent {
+    pub left: bool
+    pub right: bool
+    pub up: bool
+    pub down: bool
+    pub punch: bool
+    pub kick: bool
+    pub block: bool
+}
+
+pub fn intent_none() -> Intent {
+    Intent { left: false, right: false, up: false, down: false, punch: false, kick: false, block: false }
+}
+
+@derive(Copy)
+pub struct Fighter {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub facing: f32 = 1.0
+    pub action: Action = Action.Idle
+    pub mv: Move = Move.None
+    pub move_t: f32 = 0.0
+    pub hit_done: bool = false
+    pub stun_t: f32 = 0.0
+    pub down_t: f32 = 0.0
+    pub walk_phase: f32 = 0.0
+    pub speed_scale: f32 = 1.0
+    pub scale: f32 = 1.0
+    pub anim_t: f32 = 0.0
+    pub crouching: bool = false
+    pub blocking: bool = false
+}
+
+pub fn fighter_new(x: f32, facing: f32) -> Fighter {
+    Fighter { x: x, facing: facing }
+}
+
+pub fn reset_fighter(mut f: Fighter, x: f32, facing: f32) {
+    f.x = x
+    f.y = 0.0
+    f.vx = 0.0
+    f.vy = 0.0
+    f.facing = facing
+    f.action = Action.Idle
+    f.mv = Move.None
+    f.move_t = 0.0
+    f.hit_done = false
+    f.stun_t = 0.0
+    f.down_t = 0.0
+    f.walk_phase = 0.0
+    f.crouching = false
+    f.blocking = false
+}
+
+pub fn clamp_fighter(mut f: Fighter) {
+    if f.x < MIN_X { f.x = MIN_X }
+    if f.x > MAX_X { f.x = MAX_X }
+}
+
+pub fn can_act(f: Fighter) -> bool {
+    match f.action {
+        .Idle | .Walk | .Crouch | .Block => true,
+        _ => false,
+    }
+}
+
+pub fn move_live(f: Fighter) -> bool {
+    if f.action != Action.Attack || f.mv == Move.None { return false }
+    let md = move_def(f.mv)
+    f.move_t >= md.startup && f.move_t < md.startup + md.active
+}
+
+pub fn movement_dir(inp: Intent) -> f32 {
+    if inp.right && !inp.left { 1.0 } else if inp.left && !inp.right { -1.0 } else { 0.0 }
+}
+
+pub fn start_attack(mut f: Fighter, m: Move) {
+    f.action = Action.Attack
+    f.mv = m
+    f.move_t = 0.0
+    f.hit_done = false
+    f.blocking = false
+    f.crouching = false
+    f.vx = 0.0
+}
+
+fn step_down(mut f: Fighter, s: f32, dt: f32) {
+    f.x += f.vx * s
+    f.vx -= f.vx * s * 3.5
+    if f.y > 0.0 || f.vy > 0.0 {
+        f.vy -= GRAVITY * s
+        f.y += f.vy * s
+        if f.y <= 0.0 {
+            f.y = 0.0
+            f.vy = 0.0
+        }
+    }
+    f.down_t -= dt
+    if f.down_t <= 0.0 && f.y <= 0.0 {
+        f.action = Action.Idle
+        f.mv = Move.None
+        f.vx = 0.0
+    }
+}
+
+pub fn step_fighter(mut f: Fighter, inp: Intent, dt: f32) {
+    let s = dt / 1000.0
+    f.anim_t += dt
+    if f.action == Action.Down {
+        step_down(mut f, s, dt)
+        clamp_fighter(mut f)
+        return
+    }
+    if f.action == Action.Hit {
+        f.x += f.vx * s
+        f.vx -= f.vx * s * 7.0
+        f.stun_t -= dt
+        if f.stun_t <= 0.0 {
+            f.action = Action.Idle
+            f.vx = 0.0
+        }
+        clamp_fighter(mut f)
+        return
+    }
+    if f.action == Action.Victory || f.action == Action.Defeat {
+        clamp_fighter(mut f)
+        return
+    }
+    if f.y > 0.0 || f.vy > 0.0 {
+        f.vy -= GRAVITY * s
+        f.y += f.vy * s
+        f.x += f.vx * s
+        if f.action == Action.Jump {
+            f.vx = movement_dir(inp) * AIR_SPEED
+            if inp.punch {
+                f.action = Action.Attack
+                f.mv = Move.FlyPunch
+                f.move_t = 0.0
+                f.hit_done = false
+            } else if inp.kick {
+                f.action = Action.Attack
+                f.mv = Move.FlyKick
+                f.move_t = 0.0
+                f.hit_done = false
+            }
+        }
+        if f.action == Action.Attack {
+            f.move_t += dt
+        }
+        if f.y <= 0.0 {
+            f.y = 0.0
+            f.vy = 0.0
+            f.vx = 0.0
+            if f.action == Action.Attack {
+                let md = move_def(f.mv)
+                if md.air {
+                    f.action = Action.Recover
+                    f.stun_t = md.recovery
+                    f.mv = Move.None
+                    f.move_t = 0.0
+                }
+            } else if f.action == Action.Jump {
+                f.action = Action.Idle
+            }
+        }
+        clamp_fighter(mut f)
+        return
+    }
+    match f.action {
+        .Attack => {
+            f.move_t += dt
+            let md = move_def(f.mv)
+            if f.move_t >= md.startup + md.active + md.recovery {
+                f.mv = Move.None
+                f.move_t = 0.0
+                if inp.down {
+                    f.action = Action.Crouch
+                    f.crouching = true
+                } else {
+                    f.action = Action.Idle
+                }
+            }
+        }
+        .Recover => {
+            f.stun_t -= dt
+            if f.stun_t <= 0.0 { f.action = Action.Idle }
+        }
+        _ => {
+            if inp.punch {
+                start_attack(mut f, if inp.down { Move.PunchLow } else { Move.PunchHigh })
+            } else if inp.kick {
+                start_attack(mut f, if inp.down { Move.Sweep } else { Move.KickHigh })
+            } else if inp.up {
+                f.action = Action.Jump
+                f.vy = JUMP_VY
+                f.vx = movement_dir(inp) * AIR_SPEED
+                f.crouching = false
+                f.blocking = false
+            } else if inp.block {
+                f.action = Action.Block
+                f.blocking = true
+                f.crouching = false
+                f.vx = 0.0
+            } else if inp.down {
+                f.action = Action.Crouch
+                f.crouching = true
+                f.blocking = false
+                f.vx = 0.0
+            } else {
+                f.blocking = false
+                f.crouching = false
+                let dir = movement_dir(inp)
+                if dir != 0.0 {
+                    f.action = Action.Walk
+                    f.x += dir * WALK_SPEED * f.speed_scale * s
+                    f.walk_phase += dt
+                } else {
+                    f.action = Action.Idle
+                }
+            }
+        }
+    }
+    clamp_fighter(mut f)
+}
+
+pub fn eval_hit(att: Fighter, def: Fighter) -> HitResult {
+    if att.action != Action.Attack || att.mv == Move.None || att.hit_done { return HitResult.Miss }
+    let md = move_def(att.mv)
+    if att.move_t < md.startup || att.move_t >= md.startup + md.active { return HitResult.Miss }
+    match def.action {
+        .Down | .Hit | .Recover | .Victory | .Defeat => return HitResult.Miss,
+        _ => {}
+    }
+    let gap = (def.x - att.x) * att.facing
+    let reach = md.reach * att.scale
+    if gap < -6.0 || gap > reach { return HitResult.Miss }
+    if def.y > 44.0 {
+        if md.height != H_MID { return HitResult.Miss }
+    } else if def.action == Action.Crouch {
+        if md.height == H_HIGH { return HitResult.Miss }
+    }
+    if def.action == Action.Block && att.mv != Move.Sweep {
+        return HitResult.Blocked
+    }
+    if md.knockdown { HitResult.Knock } else { HitResult.Clean }
+}

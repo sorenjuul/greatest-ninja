@@ -1,0 +1,35 @@
+namespace gn
+
+@derive(Copy)
+pub struct Rng {
+    pub s: u64
+}
+
+pub fn Rng.new(seed: u64) -> Rng {
+    Rng { s: if seed == 0u64 { 0x2545f4914f6cdd1du64 } else { seed } }
+}
+
+pub fn rng_next(mut r: Rng) -> u32 {
+    let x = r.s
+    x ^= x << 13u64
+    x ^= x >> 7u64
+    x ^= x << 17u64
+    r.s = x
+    (x >> 16u64).to_u32()
+}
+
+pub fn rng_unit(mut r: Rng) -> f32 {
+    (rng_next(mut r) >> 8u32).to_f32() / 16777216.0
+}
+
+pub fn rng_range(mut r: Rng, lo: f32, hi: f32) -> f32 {
+    lo + rng_unit(mut r) * (hi - lo)
+}
+
+pub fn rng_chance(mut r: Rng, p: f32) -> bool {
+    rng_unit(mut r) < p
+}
+
+pub fn rng_below(mut r: Rng, n: u64) -> u64 {
+    if n == 0u64 { 0u64 } else { rng_next(mut r).to_u64() % n }
+}

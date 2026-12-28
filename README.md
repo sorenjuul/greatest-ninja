@@ -1,5 +1,189 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Greatest Ninja
 
-# greatest-ninja
+An old-school, one-player 2D ninja fighting game for the browser, in the spirit of *International Karate* (C64) and *Way of the Exploding Fist* (C64/Amiga) — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
 
-Created in [T3 Code](https://t3.codes).
+Live now on Cloudflare: **https://greatest-ninja.heyworlddk.workers.dev** (Cloudflare Pages / Workers static assets). The custom domain `greatest.ninja` can be attached later — see [Deploy](#deploy).
+
+## The game
+
+You are the white-clad ninja. Climb ten belts — white, yellow, orange, green, blue, purple, brown, red, black and finally 10th dan — by beating a rival ninja in a best-of-three-rounds duel.
+
+- **Points per round:** first to **6 points**. Head strikes score **2**, body/leg strikes score **1**, and a sweep or flying kick drops the opponent for a **knockdown**.
+- **Rounds:** best of three. Win two rounds to take the match and the next belt.
+- **Ten themed stages:** The Old Dojo, Sunset Torii, Bamboo Grove, Mountain Shrine, Moonlit Castle, Cherry Blossom Yard, Storm Pier, Lava Fortress, Snow Temple, The Summit.
+- **You are the black ninja.** Your belt, headband and the HUD belt badge take the colour of the belt you currently hold — white, yellow, orange, green, blue, purple, brown, red, black, gold — and change every time you win a promotion.
+- **Ten opponents, ten fighting styles:** KENJI (karate), SORA (capoeira — sweeps and flying kicks), TAKE (boxing — a small, fast fighter who only punches), KAZE (kung fu — long kicks), MIST (shinobi — jump-ins and evasion), YORU (taekwondo — high-kick specialist), TETSU (jiu-jitsu — the big grappler: taller, heavier, longer reach, slower), ONI (muay thai), KURO (kyokushin), and THE MASTER (grandmaster). Each has its own outfit and silhouette matched to the style — karate gi and red hachimaki, shirtless capoeira with baggy pants and a cord belt, blue trunks with big red gloves, crimson kung-fu robe with topknot and hand wraps, shinobi hood, white taekwondo dobok with blue belt, big bald jiu-jitsu kimono, muay-thai shorts with mongkol headband and wraps, bald kyokushin gi, and a white-gold robe with long white beard for the grandmaster — plus its own AI weights; body size scales sprite, reach and speed (the player stays the black hooded ninja).
+
+### Scoring
+
+Every run starts at the white belt with a score of 0. The score is shown live in the HUD (`SCORE 12,300`) and is banked when the run ends:
+
+| Action | Score |
+| --- | --- |
+| Clean strike | **100 per round point** — head punch / kick / flying kick 200, body punch / sweep / flying punch 100 |
+| Combo (consecutive clean hits without being hit) | **+50 per step** above the first hit, up to +250 |
+| Counter hit (striking an opponent mid-attack) | **+100** |
+| Knockdown | **+100** |
+| Blocking an opponent's strike | **+20** |
+| Winning a round | **+500**, plus **+100 per round point your opponent did not score** (a 6–0 round is +1,100) |
+| Winning a match (a belt) | **+500 × belt number** (white belt 500 … 10th dan 5,000), plus **+250** for a 2–0 sweep |
+
+So the better you fight — clean hits, combos, counters, shutouts, sweeps and higher belts — the higher the score. Being hit resets your combo.
+
+**A run ends when you lose a match or clear all ten belts** (one credit, arcade style). Losing shows `FINAL SCORE`; beat THE MASTER and you get `THE GREATEST NINJA` screen with the final score. Either way, press Enter to return to the title and start a new run.
+
+### Global top 100
+
+- The **title screen** shows the current #1 high score (name + score), the number of places taken, or the cutoff score once the board is full, and a **TOP 100** link to the leaderboard page.
+- The **top 100** leaderboard is stored in a Cloudflare **Durable Object** (`Leaderboard`, SQLite-backed, free plan) as a single global, single-threaded list. The title screen reads the top 3 and the cutoff from it.
+- When a run ends with a score of more than 0 and it would enter the top 100 (the board has fewer than 100 entries, or your score beats the 100th), the game opens a **name entry** screen: type a name or alias (up to 12 characters, A–Z 0–9 space `_ - .`), submit, and your score is verified and placed. Your name is remembered in `localStorage`. You can SKIP to leave the board untouched.
+- **Separate leaderboard page: `/highscores`** — server-rendered by the Worker from the Durable Object, listing all 100 best runs with place, name, score and the belt/dan reached.
+- The result screen shows either `TOP 100 ENTRY SECURED — RANK #n` or a reason (did not make the top 100, run expired, could not be verified, network error).
+
+### Anti-cheat: server-side replay verification
+
+You cannot submit a score number at all. The API never accepts a score — the server derives it by re-simulating your run:
+
+1. When you press start, the game asks `POST /api/start`. The Durable Object creates a random, single-use **challenge**: a 16-hex id plus a 64-bit **seed**, kept in Durable Object storage with a 2-hour TTL.
+2. The game reseeds its gameplay RNG with that seed and records **one input byte per 120 Hz simulation tick** (held directions/block + press edges for jump/punch/kick/confirm) from the start of the run until it ends (`src/game.blood`: `rec: Vec<u8>`). Cosmetic effects use a separate RNG so they do not perturb the simulation.
+3. At run end the game submits `POST /api/submit` with `{cid, name, rec}` (the transcript base64-encoded). The submitted score is not sent and not trusted.
+4. The Durable Object instantiates **the same Blood wasm** (`worker/game.wasm`, compiled from the same source as the game, no imports) and replays the transcript headlessly through `gn_replay_begin/run/end` (`src/replay.blood`) — same fixed 8.333 ms ticks, same AI, same RNG. If the transcript ends without finishing a run it is rejected (`ERR invalid`); otherwise the **replayed** final score, belts cleared and run status are authoritative.
+5. Only the replayed score can enter the top 100; the challenge is then deleted so the run can never be submitted twice (`ERR expired`). A fake score can't be posted because no endpoint takes a score.
+
+Because Workers Free allows 10 ms CPU per request, replay is chunked: `POST /api/submit` replays the first `TICK_BATCH` ticks and returns `MORE`; the game calls `POST /api/continue` with the cid until the Durable Object answers `OK <rank> <score>` or `ERR <code>`. If the Durable Object was evicted between chunks, it answers `RESTART` and the game resends the transcript. Challenges, replay sessions, the wasm memory buffer and the verified score never leave the Durable Object.
+
+**API summary**
+
+| Route | Method | Reply |
+| --- | --- | --- |
+| `/api/start` | POST | `ok <cid> <seed>` |
+| `/api/submit` | POST `{cid, name, rec}` | `MORE` · `OK <rank> <score>` · `ERR <code>` |
+| `/api/continue` | POST `{cid}` | `MORE` · `RESTART` · `OK …` · `ERR …` |
+| `/api/top?limit=N` | GET | `count <n>`, `cutoff <score>`, then `name|score|rank|cleared` lines |
+| `/highscores` | GET | HTML leaderboard page (top 100) |
+| `/api/reset` | POST + header `x-admin-key` | `ok reset` — clears the board and pending challenges. Only works when the Worker secret `ADMIN_KEY` is set and matches the header; otherwise 404. (`printf '%s' KEY | npx wrangler secret put ADMIN_KEY` / `npx wrangler secret delete ADMIN_KEY`) |
+
+If `/api/start` is unreachable (e.g. serving `dist/` with a plain static server), the game switches to an **OFFLINE** mode: you can still play, but runs are not submitted and no name entry is offered.
+
+### Moves
+
+| Input | Standing | Crouching (hold `S`/`↓`) | Airborne (press `W`/`↑` first) |
+| --- | --- | --- | --- |
+| Punch (`J` / `Z`) | High punch — 2 pts | Low punch — 1 pt | Flying punch — 1 pt |
+| Kick (`K` / `X`) | High kick — 2 pts | Sweep — 1 pt + knockdown | Flying kick — 2 pts + knockdown |
+| Block (`L` / `C` / `Shift`) | Blocks punches and kicks | — | — |
+
+Movement: `A`/`D` or `←`/`→` (hold to advance or back off), `W`/`↑` jump, `S`/`↓` crouch. `Enter`/`Space` starts and confirms, `M` toggles sound.
+
+Rules of the duel: **crouching dodges high attacks, jumping clears low attacks, and a sweep beats a block.**
+
+On phones and tablets an on-screen D-pad (back/forward/jump/crouch) and three buttons (BLOCK, KICK, PUNCH) appear automatically; tapping the canvas starts and confirms. During the name entry screen a text field and SUBMIT/SKIP buttons are rendered as real DOM controls so the on-screen keyboard works on phones.
+
+Your best belt and your name are remembered in `localStorage`.
+
+## How it is built
+
+Everything that runs in the browser — the game loop, fighters, AI, hit rules, stage and character rendering, HUD, and even the retro PCM sound effects and chiptune music — is **Blood** compiled to a freestanding `wasm32-unknown-unknown` module (~250 KB, zero host imports).
+
+It runs on **blood-web**, Anomaly's web platform for Blood:
+
+- `pkg/web` (`web.View`, `web.Cmds`, `web.IslandHost`) drives a single lazy-loaded WASM island.
+- `js/blood-dom.min.js` is the BWOP DOM microkernel that loads the island and pumps host commands.
+- `js/blood-canvas2d.min.js` applies the game's BWC2 Canvas 2D command buffer (`web.Canvas2d`) every animation frame. The game renders in a fixed 960×540 logical stage letterboxed to any viewport, with all motion driven by a 120 Hz fixed-timestep simulation and rendered on every `requestAnimationFrame` — so it stays smooth on 60 Hz, 120 Hz and 160 Hz displays.
+- `js/blood-audio.min.js` applies the BWAU Web Audio command buffer (`web.AudioBuf`): 15 synthesized sound effects plus a looping chiptune fight track, generated as PCM in Blood. Audio starts on your first keypress/tap: the AudioContext is only created and resumed inside that gesture, so browsers' autoplay policy is satisfied with no console warning.
+- `pkg/web_build` (`web_build.Site`) statically renders `index.html`, content-hashes assets, and emits `_headers`, `sitemap.xml` and `robots.txt`.
+
+The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-web/REVISION`).
+
+### Source map
+
+| File | Role |
+| --- | --- |
+| `src/main.blood` | WASM exports (`bw_open`, `bw_mount`, `bw_event`, `bw_notify`, `bw_flush`, ...), DOM view with the canvas, touch controls, title TOP 100 link and name-entry box, host-event/fetch routing |
+| `src/game.blood` | Game state machine (Title → Intro → Ready → Fight → RoundEnd → MatchEnd → Defeat/Victory/NameEntry/Result), fixed-timestep loop, scoring, input transcript recording, hit resolution, opponent AI, effects, input handlers |
+| `src/net.blood` | Score formatting, name sanitizing, `/api/top` parsing, challenge/top/submit reply handling, title reset, name entry submit flow |
+| `src/replay.blood` | Headless replay exports (`gn_replay_begin`, `gn_replay_run`, `gn_replay_byte`, `gn_replay_info`, `gn_replay_end`) used by the Durable Object to verify a run |
+| `src/fighter.blood` | Fighter state machine, move table (startup/active/recovery, reach, height, knockdown), hit evaluation |
+| `src/ladder.blood` | The ten belts, opponents and AI difficulty numbers |
+| `src/render.blood` | Canvas 2D renderer: ten stages, procedural ninja poses, HUD, popups, particles, all screens |
+| `src/sfx.blood` | PCM synthesis (whooshes, impacts, gong, crowd, jingles, two music loops) and audio command builders |
+| `src/rng.blood` | Deterministic xorshift RNG |
+| `src/*_tests.blood` | Unit and flow tests (`blood test`) |
+| `site/main.blood` | Static site builder (`web_build.Site`) |
+| `site/styles.css`, `site/public/` | Page CSS (including name entry and TOP 100 link), favicon, Press Start 2P font |
+| `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `Leaderboard` Durable Object (challenges, wasm replay verification, top 100 storage) |
+| `worker/game.wasm` | Build artifact: copy of `target/greatest-ninja.wasm` imported by the Worker to verify runs |
+
+## Build
+
+Prerequisites:
+
+- Blood `0.0.25` (`curl -fsSL https://blood-lang.org/install.sh | sh`)
+- Clang 16+ and `wasm-ld` (LLVM `lld`)
+
+```sh
+sh build.sh
+```
+
+That runs `blood check`, `blood test`, builds `target/greatest-ninja.wasm`, copies it to `worker/game.wasm` for the verification Worker, builds the site generator, and writes the deployable static assets to `dist/`.
+
+Local preview with the full Worker + Durable Object (scores work end to end):
+
+```sh
+npx wrangler dev            # http://127.0.0.1:8787
+```
+
+Static-only preview (plays OFFLINE — no high scores):
+
+```sh
+bun -e 'Bun.serve({ port: 4173, routes: { "/*": { dir: "dist" } } })'
+# or any static file server: python3 -m http.server -d dist 4173
+```
+
+## Deploy
+
+Everything is deployed for free on one Cloudflare Worker (`worker/index.js`) with static assets from
+`dist/` and one Durable Object namespace (`Leaderboard`, SQLite-backed — Durable Objects are
+available on the Workers Free plan with SQLite storage). No server, database or paid plan is needed.
+
+**Current deployment** — account `sorenjuul`, Worker `greatest-ninja`, URL
+`https://greatest-ninja.heyworlddk.workers.dev`:
+
+```sh
+npx wrangler login   # one-time browser OAuth (already done on this machine)
+sh deploy.sh         # builds if needed, then: npx wrangler deploy
+```
+
+`wrangler.jsonc` at the repo root wires it together: `main: worker/index.js`, static `assets` from
+`dist/` with an `ASSETS` binding and `not_found_handling: 404-page`, the `LEADERBOARD` Durable Object
+binding and its `new_sqlite_classes` migration, and a `CompiledWasm` rule so the Worker can import
+`worker/game.wasm` (the same Blood wasm the browser runs). `dist/_headers` (Cloudflare format:
+immutable caching for `/assets/*`, `application/wasm`) applies automatically. Re-running
+`sh deploy.sh` ships a new version to the same URL.
+
+Free-tier budget: 100,000 requests/day, 10 ms CPU per invocation. Replay verification is chunked
+(`TICK_BATCH` ticks per request) to stay well under the CPU limit; the leaderboard lives in a single
+Durable Object (`idFromName("global")`) with a few storage reads/writes per run.
+
+**Attaching `greatest.ninja` later.** The domain is currently on Simply.com nameservers
+(`ns1-4.simply.com`) and serves an old UnoEuro page (`greatest.ninja is a cat`, 2016); none of
+that is touched while hosting stays on the workers.dev URL. To point the domain at this game:
+
+1. Cloudflare dashboard → **Add a domain** → `greatest.ninja` → Free plan. Cloudflare gives
+   two nameservers (e.g. `xxx.ns.cloudflare.com`).
+2. At Simply.com → domain settings for `greatest.ninja` → **Nameservers** → replace the
+   `ns1-4.simply.com` entries with the two Cloudflare ones; wait for the zone to go **Active**.
+3. Cloudflare dashboard → Workers & Pages → `greatest-ninja` → **Settings → Domains & Routes →
+   Add custom domain** → `greatest.ninja` (and `www.greatest.ninja`). DNS and HTTPS are set
+   up automatically.
+
+Alternatively, `dist/` can be uploaded unchanged by FTP to the existing UnoEuro web root — but
+HTTPS there depends on that hosting plan.
+
+## Tests
+
+```sh
+blood --db target/blood-store test
+```
+
+Covers move timings, stance/height rules (crouch vs high, jump vs low, block vs sweep), round points, the run scoring system (hits, combos, counters, knockoffs, blocks, round/bout bonuses), round/match/defeat/title flow, name-entry qualification, challenge/top/submit reply parsing, name and score formatting, AI ladder ordering, a bot that plays and beats the white belt end to end, and a **recorded run that replays headlessly through `gn_replay_*` to the exact same final score** — the same verification the Durable Object runs.
