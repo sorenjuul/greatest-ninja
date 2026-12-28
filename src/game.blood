@@ -144,23 +144,20 @@ pub struct Game {
     pub net_my_name: str
     pub net_seed: u64
     pub net_tick: u64
-    pub net_delay: u64
-    pub net_gen_next: u64
     pub net_local: Vec<u8>
     pub net_remote: Vec<u8>
     pub net_remote_next: u64
-    pub net_send_buf: Vec<u8>
-    pub net_send_tick: u64
-    pub net_last_byte: u8
+    pub net_sent_byte: u8
+    pub net_hb_tick: u64
     pub net_my_byte: u8
     pub net_peer_byte: u8
     pub net_accum: f32
-    pub net_wait: u32
+    pub net_wait_ms: f32
     pub net_clock: f32
-    pub net_ping_left: u32
-    pub net_ping_sent: f32
-    pub net_rtt: f32
     pub net_copied: bool
+    pub net_snaps: Vec<DuelSnap>
+    pub net_resim: bool
+    pub net_end_sent: bool
 }
 
 pub fn Game.new() -> Game {
@@ -248,23 +245,20 @@ pub fn Game.new() -> Game {
         net_my_name: "",
         net_seed: 0u64,
         net_tick: 0u64,
-        net_delay: 16u64,
-        net_gen_next: 0u64,
         net_local: [],
         net_remote: [],
         net_remote_next: 0u64,
-        net_send_buf: [],
-        net_send_tick: 0u64,
-        net_last_byte: 0u8,
+        net_sent_byte: 0u8,
+        net_hb_tick: 0u64,
         net_my_byte: 0u8,
         net_peer_byte: 0u8,
         net_accum: 0.0,
-        net_wait: 0u32,
+        net_wait_ms: 0.0,
         net_clock: 0.0,
-        net_ping_left: 0u32,
-        net_ping_sent: 0.0,
-        net_rtt: 40.0,
         net_copied: false,
+        net_snaps: [],
+        net_resim: false,
+        net_end_sent: false,
     }
 }
 
@@ -390,7 +384,7 @@ pub fn apply_input_byte(mut g: Game, b: u8) {
 }
 
 fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
-    g.time += dt
+    if !g.net_resim { g.time += dt }
     let may_start = g.phase == Phase.Title && g.confirm_edge && (g.headless || g.have_challenge || g.offline)
     if !g.recording && may_start {
         g.recording = true
@@ -399,9 +393,11 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
     if g.recording && !g.headless {
         g.rec.push(input_byte(g))
     }
-    if g.shake_t > 0.0 { g.shake_t -= dt }
-    if g.fight_flash_t > 0.0 { g.fight_flash_t -= dt }
-    if !g.headless { step_fx(mut g, dt) }
+    if !g.net_resim {
+        if g.shake_t > 0.0 { g.shake_t -= dt }
+        if g.fight_flash_t > 0.0 { g.fight_flash_t -= dt }
+    }
+    if !g.headless && !g.net_resim { step_fx(mut g, dt) }
 
     match g.phase {
         .Title => {
@@ -487,7 +483,7 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             g.phase_t -= dt
             if g.phase_t <= 0.0 {
                 if g.duel {
-                    duel_end_match(mut g, mut cmds)
+                    duel_end_match(mut g)
                 } else if g.match_winner == 1u8 {
                     g.bout_bonus = SCORE_BOUT_BASE + SCORE_BOUT_STEP * (g.rank + 1u64) + (if g.wins_o == 0u64 { SCORE_SWEEP } else { 0u64 })
                     g.run_score += g.bout_bonus
@@ -511,21 +507,21 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             }
         }
         .Defeat => {
-            if g.confirm_edge {
+            if g.confirm_edge && !g.net_resim {
                 g.confirm_edge = false
                 sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
                 to_title(mut g, mut cmds)
             }
         }
         .Victory => {
-            if g.confirm_edge {
+            if g.confirm_edge && !g.net_resim {
                 g.confirm_edge = false
                 sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
                 to_title(mut g, mut cmds)
             }
         }
         .Result => {
-            if g.confirm_edge {
+            if g.confirm_edge && !g.net_resim {
                 g.confirm_edge = false
                 sfx_play(mut g, SND_BLIP, 0.6, 1.0, 0.0)
                 to_title(mut g, mut cmds)
@@ -533,10 +529,12 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
         }
         .NameEntry => {}
     }
-    g.punch_edge = false
-    g.kick_edge = false
-    g.up_edge = false
-    g.confirm_edge = false
+    if !g.net_resim {
+        g.punch_edge = false
+        g.kick_edge = false
+        g.up_edge = false
+        g.confirm_edge = false
+    }
 }
 
 fn player_intent(g: Game) -> Intent {
@@ -583,17 +581,17 @@ fn resolve_hits(mut g: Game) {
 }
 
 fn add_popup(mut g: Game, x: f32, y: f32, kind: u8) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     g.popups.push(Popup { x: x, y: y, t: 0.0, life: 750.0, kind: kind })
 }
 
 fn add_popup_score(mut g: Game, x: f32, y: f32, kind: u8, score: u32, combo: u32) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     g.popups.push(Popup { x: x, y: y, t: 0.0, life: 750.0, kind: kind, score: score, combo: combo })
 }
 
 fn spawn_sparks(mut g: Game, x: f32, y: f32, count: u32, col: u8) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     for _ in 0..count.to_u64() {
         let a = rng_unit(mut g.fx_rng) * 6.283185
         let sp = rng_range(mut g.fx_rng, 60.0, 340.0)
@@ -611,7 +609,7 @@ fn spawn_sparks(mut g: Game, x: f32, y: f32, count: u32, col: u8) {
 }
 
 fn spawn_dust(mut g: Game, x: f32, count: u32) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     for _ in 0..count.to_u64() {
         g.particles.push(Particle {
             x: x + rng_range(mut g.fx_rng, -16.0, 16.0),

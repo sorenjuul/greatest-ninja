@@ -623,26 +623,152 @@ test "a duel match runs to three rounds and keeps no score" {
     assert g.run_score == 0u64
 }
 
-test "duel inputs travel as hex messages and mirror cleanly" {
+test "duel input events travel as hex bytes and mirror cleanly" {
     let g = Game.new()
     let cmds = web.Cmds.new<Msg>()
     g.headless = true
     g.net_role = 1u8
-    g.net_rtt = 20.0
     duel_start_match(mut g, mut cmds, 0x1122334455667788u64, "SØREN", "KIM")
     assert g.duel
     assert g.phase == Phase.Intro
-    assert g.net_delay >= 12u64 && g.net_delay <= 40u64
-    assert g.net_gen_next == g.net_delay
-    assert cmds.host.len() >= 1u64
     assert g.net_remote_next == 0u64
-    duel_on_msg(mut g, mut cmds, "in 0 0241")
-    assert g.net_remote_next == 2u64
+    assert g.net_snaps.len() == NET_SNAP
+    duel_on_msg(mut g, mut cmds, "ik 0 02")
+    assert g.net_remote_next == 1u64
     assert g.net_remote[0u64] == 2u8
-    assert g.net_remote[1u64] == 65u8
-    duel_on_msg(mut g, mut cmds, "in 2 80")
-    assert g.net_remote_next == 3u64
-    assert g.net_remote[2u64] == 128u8
+    duel_on_msg(mut g, mut cmds, "ik 3 41")
+    assert g.net_remote_next == 4u64
+    assert g.net_remote[1u64] == 2u8
+    assert g.net_remote[2u64] == 2u8
+    assert g.net_remote[3u64] == 65u8
+    duel_on_msg(mut g, mut cmds, "ik 2 04")
+    assert g.net_remote_next == 4u64
+    assert g.net_remote[2u64] == 2u8
     assert hex_encode([0u8, 15u8, 240u8, 171u8]) == "000ff0ab"
     assert you_won_match(Game.new()) == false
+}
+
+test "rival input events carry changes with stripped edge carry-over" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    duel_start_match(mut g, mut cmds, 5u64, "A", "B")
+    duel_on_msg(mut g, mut cmds, "ik 0 22")
+    duel_on_msg(mut g, mut cmds, "ik 4 05")
+    assert g.net_remote_next == 5u64
+    assert g.net_remote[0u64] == 34u8
+    assert g.net_remote[1u64] == 2u8
+    assert g.net_remote[3u64] == 2u8
+    assert g.net_remote[4u64] == 5u8
+    duel_on_msg(mut g, mut cmds, "ik 2 08")
+    assert g.net_remote_next == 5u64
+    assert g.net_remote[2u64] == 2u8
+}
+
+test "duel local input applies on the same tick and the rival is predicted" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    duel_start_match(mut g, mut cmds, 12345u64, "A", "B")
+    assert g.net_tick == 0u64
+    g.input.right = true
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == 1u64
+    assert g.net_local[0u64] == 2u8
+    assert g.net_remote_next == 0u64
+    assert g.net_remote[0u64] == 0u8
+    assert cmds.host.len() == 1u64
+    assert std.Vec.to_str_ascii(cmds.host.view_of()[0u64].payload)? == "ik 0 02"
+    // holding the same direction sends nothing
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == 2u64
+    assert cmds.host.len() == 1u64
+    // a punch press is a change, so it goes out at once and its release does too
+    g.punch_edge = true
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == 3u64
+    assert g.net_local[2u64] == 34u8
+    assert cmds.host.len() == 2u64
+    assert std.Vec.to_str_ascii(cmds.host.view_of()[1u64].payload)? == "ik 2 22"
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == 4u64
+    assert cmds.host.len() == 3u64
+    // idle ticks stay silent until the heartbeat
+    let guard = 0u64
+    while g.net_tick < 35u64 && guard < 60u64 {
+        duel_net_frame(mut g, 8.334, mut cmds)
+        guard += 1u64
+    }
+    assert cmds.host.len() == 3u64
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert cmds.host.len() == 4u64
+    assert std.Vec.to_str_ascii(cmds.host.view_of()[3u64].payload)? == "ik 35 02"
+}
+
+test "duel rollback corrects a mispredicted rival input" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    duel_start_match(mut g, mut cmds, 777u64, "A", "B")
+    let guard = 0u64
+    while g.phase != Phase.Fight && guard < 3000u64 {
+        if g.net_tick >= g.net_remote_next {
+            duel_on_msg(mut g, mut cmds, "ik ${g.net_tick} 00")
+        }
+        duel_net_frame(mut g, 8.334, mut cmds)
+        guard += 1u64
+    }
+    assert g.phase == Phase.Fight
+    while g.net_tick < g.net_remote_next {
+        duel_net_frame(mut g, 8.334, mut cmds)
+    }
+    assert g.net_tick == g.net_remote_next
+    let t0 = g.net_tick
+    let x0 = g.o.x
+    duel_net_frame(mut g, 8.334, mut cmds)
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == t0 + 2u64
+    assert g.net_remote_next == t0
+    assert g.o.x == x0
+    duel_on_msg(mut g, mut cmds, "ik ${t0} 02")
+    assert g.net_remote_next == t0 + 1u64
+    assert g.o.x != x0
+}
+
+test "rival prediction never repeats attack buttons" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    duel_start_match(mut g, mut cmds, 1u64, "A", "B")
+    duel_on_msg(mut g, mut cmds, "ik 0 22")
+    duel_on_msg(mut g, mut cmds, "ik 1 61")
+    assert g.net_remote_next == 2u64
+    assert predict_remote(g) == 1u8
+}
+
+test "the duel waits when the rival's inputs fall behind the prediction window" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    duel_start_match(mut g, mut cmds, 2u64, "A", "B")
+    let guard = 0u64
+    while guard < 200u64 {
+        duel_net_frame(mut g, 8.334, mut cmds)
+        guard += 1u64
+    }
+    assert g.net_tick == NET_FREEZE
+    assert g.net_phase == 4u8
+    let fed = 0u64
+    while fed < NET_FREEZE {
+        duel_on_msg(mut g, mut cmds, "ik ${fed} 00")
+        fed += 1u64
+    }
+    assert g.net_remote_next == NET_FREEZE
+    duel_net_frame(mut g, 8.334, mut cmds)
+    assert g.net_tick == NET_FREEZE + 1u64
 }

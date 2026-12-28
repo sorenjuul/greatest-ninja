@@ -14,7 +14,10 @@ pub const HOST_WS_CLOSE: u32 = 23u32
 pub const DUEL_ROUNDS_TO_WIN: u64 = 3u64
 pub const DUEL_STAGE: u32 = 4u32
 pub const NET_RING: u64 = 128u64
-pub const NET_BATCH: u64 = 4u64
+pub const NET_SNAP: u64 = 64u64
+pub const NET_FREEZE: u64 = 48u64
+pub const NET_HEARTBEAT: u64 = 32u64
+pub const NET_WAIT_LOST_MS: f32 = 8000.0
 
 pub fn rounds_to_win(g: Game) -> u64 {
     if g.duel { DUEL_ROUNDS_TO_WIN } else { ROUNDS_TO_WIN }
@@ -106,7 +109,8 @@ pub fn hex_encode(bytes: [u8]) -> str {
 }
 
 fn ring_set(mut v: Vec<u8>, i: u64, x: u8) {
-    let _ = v.set(i, x) catch { NotFound { .. } => {} }
+    let xs = std.Vec.view_of_mut(mut v)
+    xs[i] = x
 }
 
 fn ws_send_raw(mut cmds: web.Cmds<Msg>, req: u32, s: str) {
@@ -178,13 +182,11 @@ pub fn on_duel_ws(mut g: Game, mut cmds: web.Cmds<Msg>, kind: u32, req: u32, pay
         g.net_phase = 3u8
         g.ui_dirty = true
         ws_send_raw(mut cmds, REQ_DUEL_WS, "hi ${g.net_my_name}")
-        g.net_ping_left = 3u32
-        g.net_ping_sent = g.net_clock
-        ws_send_raw(mut cmds, REQ_DUEL_WS, "ping ${g.net_clock.to_u32()}")
         return
     }
     if kind == HOST_WS_MSG {
         duel_on_msg(mut g, mut cmds, payload)
+        duel_after_sim(mut g, mut cmds)
         return
     }
     if g.net_phase == 4u8 {
@@ -204,22 +206,8 @@ fn duel_on_msg(mut g: Game, mut cmds: web.Cmds<Msg>, msg: str) {
         duel_start_match(mut g, mut cmds, seed, cols[1].clone(), cols[2].clone())
         return
     }
-    if std.text.starts_with(msg, "in ") {
-        duel_receive_in(mut g, msg)
-        return
-    }
-    if std.text.starts_with(msg, "pong ") {
-        let parts = split_by(msg, 32u8)
-        if parts.len() >= 2u64 {
-            let sent = (std.num.parse_u32(parts[1]) ?? 0u32).to_f32()
-            let r = g.net_clock - sent
-            if r > 0.0 && r < 60000.0 && r < g.net_rtt { g.net_rtt = r }
-        }
-        if g.net_ping_left > 0u32 && g.net_phase != 4u8 {
-            g.net_ping_left -= 1u32
-            g.net_ping_sent = g.net_clock
-            ws_send_raw(mut cmds, REQ_DUEL_WS, "ping ${g.net_clock.to_u32()}")
-        }
+    if std.text.starts_with(msg, "ik ") {
+        duel_receive_ik(mut g, mut cmds, msg)
         return
     }
     if msg == "peer-left" {
@@ -240,26 +228,63 @@ fn duel_on_msg(mut g: Game, mut cmds: web.Cmds<Msg>, msg: str) {
     }
 }
 
-fn duel_receive_in(mut g: Game, msg: str) {
+/// A predicted rival byte keeps the last confirmed directions/block but never repeats an attack edge.
+pub fn predict_remote(g: Game) -> u8 {
+    if g.net_remote_next == 0u64 { return 0u8 }
+    g.net_remote[(g.net_remote_next - 1u64) % NET_RING] & 0x8Fu8
+}
+
+/// Receives `ik <tick> <byte>`: the rival's input changed to <byte> at <tick> and holds it until
+/// their next event. Ticks between the watermark and <tick> take the previous byte (without its
+/// one-tick attack edges), then the first mispredicted tick triggers a rollback.
+fn duel_receive_ik(mut g: Game, mut cmds: web.Cmds<Msg>, msg: str) {
     let parts = split_by(msg, 32u8)
     if parts.len() < 3u64 { return }
-    let tick0 = std.num.parse_u64(parts[1]) ?? 0u64
+    let t = std.num.parse_u64(parts[1]) ?? 0u64
     let hx = parts[2].clone()
-    let n = hx.len() / 2u64
-    let i = 0u64
-    while i < n {
-        let hi = hex_val(std.text.byte(hx, i * 2u64))
-        let lo = hex_val(std.text.byte(hx, i * 2u64 + 1u64))
-        if hi > 15u8 || lo > 15u8 { break }
-        let b = (hi << 4u8) | lo
-        let t = tick0 + i
-        if t == g.net_remote_next {
-            ring_set(mut g.net_remote, t % NET_RING, b)
-            g.net_remote_next = t + 1u64
-        } else if t > g.net_remote_next {
-            break
-        }
-        i += 1u64
+    if hx.len() < 2u64 { return }
+    let hi = hex_val(std.text.byte(hx, 0u64))
+    let lo = hex_val(std.text.byte(hx, 1u64))
+    if hi > 15u8 || lo > 15u8 { return }
+    let b = (hi << 4u8) | lo
+    let wm = g.net_remote_next
+    if t < wm { return }
+    if t - wm >= NET_RING { return }
+    let first_bad = 0xFFFF_FFFFu64
+    let prev = if wm > 0u64 { g.net_remote[(wm - 1u64) % NET_RING] & 0x8Fu8 } else { 0u8 }
+    let u = wm
+    while u < t {
+        if u < g.net_tick && g.net_remote[u % NET_RING] != prev && u < first_bad { first_bad = u }
+        ring_set(mut g.net_remote, u % NET_RING, prev)
+        u += 1u64
+    }
+    if t < g.net_tick && g.net_remote[t % NET_RING] != b && t < first_bad { first_bad = t }
+    ring_set(mut g.net_remote, t % NET_RING, b)
+    g.net_remote_next = t + 1u64
+    if first_bad != 0xFFFF_FFFFu64 && g.net_phase == 4u8 {
+        duel_rollback(mut g, mut cmds, first_bad)
+    }
+}
+
+fn duel_rollback(mut g: Game, mut cmds: web.Cmds<Msg>, t0: u64) {
+    if g.net_phase != 4u8 { return }
+    if g.net_tick <= t0 || g.net_tick - t0 >= NET_SNAP { return }
+    let saved = g.net_snaps[t0 % NET_SNAP]
+    snap_apply(mut g, saved)
+    let t = t0
+    while t < g.net_tick {
+        let s = snap_make(g)
+        let snaps = std.Vec.view_of_mut(mut g.net_snaps)
+        snaps[t % NET_SNAP] = s
+        g.net_my_byte = g.net_local[t % NET_RING]
+        let rb = if t < g.net_remote_next { g.net_remote[t % NET_RING] } else { predict_remote(g) }
+        ring_set(mut g.net_remote, t % NET_RING, rb)
+        g.net_peer_byte = rb
+        g.net_resim = true
+        tick(mut g, SIM_STEP, mut cmds)
+        g.net_resim = false
+        if g.net_phase == 5u8 { break }
+        t += 1u64
     }
 }
 
@@ -281,33 +306,14 @@ pub fn duel_begin_bout(mut g: Game) {
     g.run_cleared = false
 }
 
-fn net_push_local(mut g: Game, mut cmds: web.Cmds<Msg>, b: u8) {
-    let t = g.net_gen_next
-    ring_set(mut g.net_local, t % NET_RING, b)
-    g.net_send_buf.push(b)
-    g.net_gen_next = t + 1u64
-    if g.net_send_buf.len() >= NET_BATCH {
-        net_flush(mut g, mut cmds)
-    }
-}
-
-pub fn net_flush(mut g: Game, mut cmds: web.Cmds<Msg>) {
-    let n = g.net_send_buf.len()
-    if n == 0u64 { return }
-    let hx = hex_encode(g.net_send_buf.view_of())
-    ws_send_raw(mut cmds, REQ_DUEL_WS, "in ${g.net_send_tick} ${hx}")
-    g.net_send_tick += n
-    g.net_send_buf.clear()
-}
-
-fn net_gen_for(mut g: Game, mut cmds: web.Cmds<Msg>) {
-    let target = g.net_tick + g.net_delay
-    while g.net_gen_next < target {
-        net_push_local(mut g, mut cmds, g.net_last_byte)
-    }
-    let b = live_input_byte(mut g)
-    g.net_last_byte = b
-    net_push_local(mut g, mut cmds, b)
+/// Sends `ik <tick> <byte>` only when the local input byte changes, plus a heartbeat every
+/// NET_HEARTBEAT ticks so the rival's confirmation watermark keeps advancing while we idle.
+fn net_send_input(mut g: Game, mut cmds: web.Cmds<Msg>, t: u64, b: u8) {
+    if b == g.net_sent_byte && t < g.net_hb_tick { return }
+    let hx = hex_encode([b])
+    ws_send_raw(mut cmds, REQ_DUEL_WS, "ik ${t} ${hx}")
+    g.net_sent_byte = b
+    g.net_hb_tick = t + NET_HEARTBEAT
 }
 
 pub fn duel_start_match(mut g: Game, mut cmds: web.Cmds<Msg>, seed: u64, pname: str, oname: str) {
@@ -317,20 +323,18 @@ pub fn duel_start_match(mut g: Game, mut cmds: web.Cmds<Msg>, seed: u64, pname: 
     g.net_o_name = oname.clone()
     g.rng = Rng.new(seed)
     g.net_tick = 0u64
-    g.net_gen_next = 0u64
     g.net_remote_next = 0u64
-    g.net_last_byte = 0u8
     g.net_my_byte = 0u8
     g.net_peer_byte = 0u8
     g.net_accum = 0.0
-    g.net_wait = 0u32
-    g.net_send_buf.clear()
-    g.net_send_tick = 0u64
+    g.net_wait_ms = 0.0
+    g.net_sent_byte = 0u8
+    g.net_hb_tick = 0u64
     g.net_local = std.Vec.filled(NET_RING, 0u8)
     g.net_remote = std.Vec.filled(NET_RING, 0u8)
-    let rt = (g.net_rtt / 8.333334).to_u64() + 1u64
-    let d = rt + NET_BATCH + 6u64
-    g.net_delay = if d < 12u64 { 12u64 } else if d > 40u64 { 40u64 } else { d }
+    g.net_snaps = std.Vec.filled(NET_SNAP, snap_make(g))
+    g.net_resim = false
+    g.net_end_sent = false
     g.net_phase = 4u8
     g.net_ui = 0u8
     g.ui_dirty = true
@@ -343,12 +347,10 @@ pub fn duel_start_match(mut g: Game, mut cmds: web.Cmds<Msg>, seed: u64, pname: 
     g.have_challenge = false
     g.cid = ""
     duel_begin_bout(mut g)
-    while g.net_gen_next < g.net_delay {
-        net_push_local(mut g, mut cmds, 0u8)
-    }
-    net_flush(mut g, mut cmds)
 }
 
+/// Runs the lockstep-with-rollback simulation: local input applies to the current tick,
+/// the rival is predicted until their real byte arrives (then mispredicted ticks are re-simulated).
 pub fn duel_net_frame(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
     if g.net_phase != 4u8 { return }
     let clamped = if dt > 60.0 { 60.0 } else if dt < 0.0 { 0.0 } else { dt }
@@ -357,45 +359,58 @@ pub fn duel_net_frame(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
     let guard = 0u32
     let advanced = false
     while g.net_accum >= SIM_STEP && guard < 8u32 && g.net_phase == 4u8 {
-        if g.net_tick >= g.net_remote_next { break }
-        net_gen_for(mut g, mut cmds)
-        g.net_my_byte = g.net_local[g.net_tick % NET_RING]
-        g.net_peer_byte = g.net_remote[g.net_tick % NET_RING]
+        let t = g.net_tick
+        if t >= g.net_remote_next + NET_FREEZE { g.net_accum = 0.0; break }
+        let s = snap_make(g)
+        let snaps = std.Vec.view_of_mut(mut g.net_snaps)
+        snaps[t % NET_SNAP] = s
+        let b = live_input_byte(mut g)
+        ring_set(mut g.net_local, t % NET_RING, b)
+        g.net_my_byte = b
+        let rb = if t < g.net_remote_next { g.net_remote[t % NET_RING] } else { predict_remote(g) }
+        ring_set(mut g.net_remote, t % NET_RING, rb)
+        g.net_peer_byte = rb
         tick(mut g, SIM_STEP, mut cmds)
-        g.net_tick += 1u64
+        g.net_tick = t + 1u64
         g.net_accum -= SIM_STEP
         guard += 1u32
         advanced = true
+        net_send_input(mut g, mut cmds, t, b)
+        if g.net_phase != 4u8 { break }
     }
     if advanced {
-        g.net_wait = 0u32
+        g.net_wait_ms = 0.0
     } else {
-        g.net_wait += 1u32
-        if g.net_send_buf.len() > 0u64 {
-            net_flush(mut g, mut cmds)
-        }
-        if g.net_wait > 600u32 {
+        g.net_wait_ms += clamped
+        if g.net_wait_ms > NET_WAIT_LOST_MS {
             duel_lost(mut g)
         }
     }
+    duel_after_sim(mut g, mut cmds)
 }
 
-pub fn duel_end_match(mut g: Game, mut cmds: web.Cmds<Msg>) {
+pub fn duel_after_sim(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.net_phase == 5u8 && !g.net_end_sent {
+        g.net_end_sent = true
+        ws_send_raw(mut cmds, REQ_DUEL_WS, "done")
+        let won = you_won_match(g)
+        sfx_play(mut g, if won { SND_WIN } else { SND_LOSE }, 0.8, 1.0, 0.0)
+    }
+}
+
+pub fn duel_end_match(mut g: Game) {
     let won = you_won_match(g)
     g.phase = if won { Phase.Victory } else { Phase.Defeat }
     g.phase_t = 0.0
     g.run_over = true
     g.net_phase = 5u8
     g.net_accum = 0.0
-    net_flush(mut g, mut cmds)
-    ws_send_raw(mut cmds, REQ_DUEL_WS, "done")
-    sfx_play(mut g, if won { SND_WIN } else { SND_LOSE }, 0.8, 1.0, 0.0)
 }
 
 pub fn duel_lost(mut g: Game) {
     if g.net_phase != 4u8 { return }
     g.net_phase = 6u8
-    g.net_wait = 0u32
+    g.net_wait_ms = 0.0
 }
 
 pub fn duel_close_all(mut g: Game, mut cmds: web.Cmds<Msg>) {
@@ -414,17 +429,76 @@ pub fn duel_close_all(mut g: Game, mut cmds: web.Cmds<Msg>) {
     g.net_my_name = ""
     g.net_seed = 0u64
     g.net_tick = 0u64
-    g.net_gen_next = 0u64
     g.net_remote_next = 0u64
-    g.net_send_buf.clear()
-    g.net_send_tick = 0u64
-    g.net_last_byte = 0u8
+    g.net_sent_byte = 0u8
+    g.net_hb_tick = 0u64
     g.net_my_byte = 0u8
     g.net_peer_byte = 0u8
     g.net_accum = 0.0
-    g.net_wait = 0u32
-    g.net_ping_left = 0u32
+    g.net_wait_ms = 0.0
     g.net_copied = false
     g.net_local.clear()
     g.net_remote.clear()
+    g.net_snaps.clear()
+    g.net_resim = false
+    g.net_end_sent = false
+}
+
+/// Minimal snapshot of everything that determines duel gameplay (fx/audio excluded).
+/// Copy is deliberate: a 64-slot ring of 168-byte snapshots is ~11 KB, well inside the wasm heap.
+@derive(Copy)
+pub struct DuelSnap {
+    pub p: Fighter
+    pub o: Fighter
+    pub phase: Phase
+    pub phase_t: f32
+    pub winner: u8
+    pub match_winner: u8
+    pub score_p: u32
+    pub score_o: u32
+    pub wins_p: u64
+    pub wins_o: u64
+    pub round: u64
+    pub combo: u32
+    pub hitstop_t: f32
+    pub run_over: bool
+    pub run_cleared: bool
+}
+
+fn snap_make(g: Game) -> DuelSnap {
+    DuelSnap {
+        p: g.p,
+        o: g.o,
+        phase: g.phase,
+        phase_t: g.phase_t,
+        winner: g.winner,
+        match_winner: g.match_winner,
+        score_p: g.score_p,
+        score_o: g.score_o,
+        wins_p: g.wins_p,
+        wins_o: g.wins_o,
+        round: g.round,
+        combo: g.combo,
+        hitstop_t: g.hitstop_t,
+        run_over: g.run_over,
+        run_cleared: g.run_cleared,
+    }
+}
+
+fn snap_apply(mut g: Game, s: DuelSnap) {
+    g.p = s.p
+    g.o = s.o
+    g.phase = s.phase
+    g.phase_t = s.phase_t
+    g.winner = s.winner
+    g.match_winner = s.match_winner
+    g.score_p = s.score_p
+    g.score_o = s.score_o
+    g.wins_p = s.wins_p
+    g.wins_o = s.wins_o
+    g.round = s.round
+    g.combo = s.combo
+    g.hitstop_t = s.hitstop_t
+    g.run_over = s.run_over
+    g.run_cleared = s.run_cleared
 }

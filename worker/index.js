@@ -157,6 +157,8 @@ export class Leaderboard {
     this.sessions = new Map();
     this.exports = null;
     this.room = null;
+    this._sockets = null;
+    this.rl = new Map();
   }
 
   wasm() {
@@ -198,22 +200,43 @@ export class Leaderboard {
     const lo = (rand[0] | (rand[1] << 8) | (rand[2] << 16) | (rand[3] << 24)) >>> 0;
     const hi = (rand[4] | (rand[5] << 8) | (rand[6] << 16) | (rand[7] << 24)) >>> 0;
     const hostName = cleanName(body.name);
-    await this.storage.put("room", { id, hostName, lo, hi, at: Date.now() });
+    const room = this.makeRoom({ id, hostName, lo, hi, at: Date.now() });
+    await this.duelSave(room);
     await this.storage.setAlarm(Date.now() + DUEL_TTL_MS);
-    this.room = this.makeRoom({ id, hostName, lo, hi });
+    this.room = room;
     return text("ok " + id);
   }
 
   makeRoom(stored) {
+    const names = stored.names || {};
+    const hello = stored.hello || {};
+    const done = stored.done || {};
     return {
-      ...stored,
-      sockets: { p: null, o: null },
-      names: { p: stored.hostName || "", o: "" },
-      hello: { p: false, o: false },
-      done: { p: false, o: false },
-      paired: false,
+      id: stored.id,
+      hostName: stored.hostName || "",
+      lo: stored.lo,
+      hi: stored.hi,
+      at: stored.at,
+      names: { p: names.p || stored.hostName || "", o: names.o || "" },
+      hello: { p: !!hello.p, o: !!hello.o },
+      done: { p: !!done.p, o: !!done.o },
+      paired: !!stored.paired,
       closed: false,
     };
+  }
+
+  async duelSave(room) {
+    await this.storage.put("room", {
+      id: room.id,
+      hostName: room.hostName,
+      lo: room.lo,
+      hi: room.hi,
+      at: room.at,
+      names: { p: room.names.p, o: room.names.o },
+      hello: { p: room.hello.p, o: room.hello.o },
+      done: { p: room.done.p, o: room.done.o },
+      paired: !!room.paired,
+    });
   }
 
   async duelRoom() {
@@ -224,33 +247,73 @@ export class Leaderboard {
     return this.room;
   }
 
-  duelMaybeGo(room) {
+  roleOf(ws) {
+    try {
+      const att = ws.deserializeAttachment();
+      return att && (att.role === "o" ? "o" : att.role === "p" ? "p" : null);
+    } catch {
+      return null;
+    }
+  }
+
+  duelSockets() {
+    if (!this._sockets) {
+      const m = { p: null, o: null };
+      for (const ws of this.state.getWebSockets()) {
+        const r = this.roleOf(ws);
+        if (r && !m[r]) m[r] = ws;
+      }
+      this._sockets = m;
+    }
+    return this._sockets;
+  }
+
+  duelSend(ws, s) {
+    if (!ws) return;
+    try {
+      ws.send(s);
+    } catch {}
+  }
+
+  rateOk(ws) {
+    const now = Date.now();
+    let c = this.rl.get(ws);
+    if (!c || now - c.t > 1000) {
+      c = { t: now, n: 0 };
+      this.rl.set(ws, c);
+    }
+    c.n++;
+    if (this.rl.size > 32) this.rl.clear();
+    return c.n <= 240;
+  }
+
+  async duelMaybeGo(room) {
     if (room.closed || room.paired) return;
-    if (!(room.sockets.p && room.sockets.o && room.hello.p && room.hello.o)) return;
+    const socks = this.duelSockets();
+    if (!(socks.p && socks.o && room.hello.p && room.hello.o)) return;
     room.paired = true;
     room.done = { p: false, o: false };
+    await this.duelSave(room);
     const seed = ((BigInt(room.hi >>> 0) << 32n) | BigInt(room.lo >>> 0)).toString();
     const go = `go ${seed}|${room.names.p}|${room.names.o}`;
-    for (const r of ["p", "o"]) {
-      try {
-        room.sockets[r].send(go);
-      } catch {}
-    }
+    for (const r of ["p", "o"]) this.duelSend(this.duelSockets()[r], go);
   }
 
   async duelWipe(room) {
     if (!room || room.closed) return;
     room.closed = true;
+    const socks = this.duelSockets();
+    this._sockets = null;
+    if (this.room === room) this.room = null;
     for (const r of ["p", "o"]) {
-      const ws = room.sockets[r];
-      room.sockets[r] = null;
+      const ws = socks[r];
+      socks[r] = null;
       if (ws) {
         try {
           ws.close(1000, "done");
         } catch {}
       }
     }
-    if (this.room === room) this.room = null;
     try {
       await this.storage.deleteAlarm();
     } catch {}
@@ -264,8 +327,11 @@ export class Leaderboard {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    server.accept();
     const room = await this.duelRoom();
+    this.state.acceptWebSocket(server);
+    try {
+      server.serializeAttachment({ role });
+    } catch {}
     if (!room || room.closed) {
       try {
         server.send("gone");
@@ -273,65 +339,96 @@ export class Leaderboard {
       } catch {}
       return new Response(null, { status: 101, webSocket: client });
     }
-    const other = role === "p" ? "o" : "p";
-    const prev = room.sockets[role];
-    if (prev) {
+    const socks = this.duelSockets();
+    const prev = socks[role];
+    socks[role] = server;
+    if (prev && prev !== server) {
       try {
         prev.close(4001, "replaced");
       } catch {}
     }
-    room.sockets[role] = server;
     room.hello[role] = false;
     room.paired = false;
-    const send = (ws, s) => {
-      try {
-        ws.send(s);
-      } catch {}
-    };
-    const drop = () => {
-      if (room.sockets[role] !== server) return;
-      room.sockets[role] = null;
-      room.hello[role] = false;
-      room.paired = false;
-      const peer = room.sockets[other];
-      if (peer) send(peer, "peer-left");
-      if (!room.sockets.p && !room.sockets.o) this.state.waitUntil(this.duelWipe(room));
-    };
-    server.addEventListener("message", (ev) => {
-      const msg = String(ev.data);
-      if (msg.startsWith("hi ")) {
-        room.names[role] = cleanName(msg.slice(3));
-        room.hello[role] = true;
-        this.duelMaybeGo(room);
-        return;
-      }
-      if (msg.startsWith("ping ")) {
-        send(server, "pong " + msg.slice(5));
-        return;
-      }
-      if (msg === "bye") {
-        drop();
-        return;
-      }
-      if (msg === "done") {
-        room.done[role] = true;
-        const peer = room.sockets[other];
-        if (peer) send(peer, "done");
-        if (room.done.p && room.done.o) this.state.waitUntil(this.duelWipe(room));
-        return;
-      }
-      if (room.paired) {
-        const peer = room.sockets[other];
-        if (peer) send(peer, msg);
-      }
-    });
-    server.addEventListener("close", drop);
-    server.addEventListener("error", drop);
+    room.done[role] = false;
+    await this.duelSave(room);
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  async webSocketMessage(ws, message) {
+    const role = this.roleOf(ws);
+    if (!role) return;
+    const msg = typeof message === "string" ? message : "";
+    if (msg.length === 0 || msg.length > 160) return;
+    if (!this.rateOk(ws)) {
+      try {
+        ws.close(4008, "slow down");
+      } catch {}
+      return;
+    }
+    const room = await this.duelRoom();
+    if (!room || room.closed) {
+      try {
+        ws.close(4004, "duel gone");
+      } catch {}
+      return;
+    }
+    const socks = this.duelSockets();
+    if (socks[role] !== ws) return;
+    const other = role === "p" ? "o" : "p";
+    if (msg.startsWith("hi ")) {
+      room.names[role] = cleanName(msg.slice(3));
+      room.hello[role] = true;
+      await this.duelSave(room);
+      await this.duelMaybeGo(room);
+      return;
+    }
+    if (msg.startsWith("ping ")) {
+      this.duelSend(ws, "pong " + msg.slice(5));
+      return;
+    }
+    if (msg === "bye") {
+      await this.duelDrop(ws);
+      return;
+    }
+    if (msg === "done") {
+      room.done[role] = true;
+      await this.duelSave(room);
+      this.duelSend(socks[other], "done");
+      if (room.done.p && room.done.o) await this.duelWipe(room);
+      return;
+    }
+    if (room.paired) this.duelSend(socks[other], msg);
+  }
+
+  async webSocketClose(ws, code, reason, wasClean) {
+    await this.duelDrop(ws);
+  }
+
+  async webSocketError(ws, error) {
+    await this.duelDrop(ws);
+  }
+
+  async duelDrop(ws) {
+    const role = this.roleOf(ws);
+    if (!role) return;
+    this.rl.delete(ws);
+    const socks = this.duelSockets();
+    if (socks[role] !== ws) return;
+    socks[role] = null;
+    const room = await this.duelRoom();
+    if (!room || room.closed) return;
+    const other = role === "p" ? "o" : "p";
+    room.hello[role] = false;
+    room.paired = false;
+    room.done[role] = false;
+    await this.duelSave(room);
+    this.duelSend(socks[other], "peer-left");
+    if (!socks.p && !socks.o) await this.duelWipe(room);
+  }
+
   async alarm() {
-    if (this.room) await this.duelWipe(this.room);
+    const room = await this.duelRoom();
+    if (room) await this.duelWipe(room);
     else await this.storage.deleteAll();
   }
 

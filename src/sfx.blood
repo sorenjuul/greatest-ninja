@@ -230,18 +230,18 @@ fn music_fight() -> Vec<f32> {
 }
 
 pub fn sfx_play(mut g: Game, id: u32, gain: f32, rate: f32, pan: f32) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     web.AudioBuf.play(mut g.audio, id, id, gain, rate, pan, false, 0.0)
 }
 
 pub fn music_start(mut g: Game, id: u32, voice: u32, gain: f32) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     web.AudioBuf.stop(mut g.audio, MUSIC_VOICE_FIGHT, 0.05)
     web.AudioBuf.play(mut g.audio, id, voice, gain, 1.0, 0.0, true, 0.0)
 }
 
 pub fn music_stop(mut g: Game, fade: f32) {
-    if g.headless { return }
+    if g.headless || g.net_resim { return }
     web.AudioBuf.stop(mut g.audio, MUSIC_VOICE_FIGHT, fade)
 }
 
