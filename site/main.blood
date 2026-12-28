@@ -6,23 +6,23 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
         v.class("shell")
         v.h1 { v =>
             v.class("sr-only")
-            v.text("Greatest Ninja - old-school ninja fighting game for the browser")
+            v.text("The Greatest Ninja - old-school ninja fighting game for the browser")
         }
         v.p { v =>
             v.class("sr-only")
-            v.text("Greatest Ninja is a free retro 2D ninja fighting game in the spirit of International Karate and Way of the Exploding Fist. Climb ten belts from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel, and chase the global top 100 high scores. Controls: A/D or arrow keys to move, W to jump, S to crouch, J to punch, K to kick, L to block.")
+            v.text("The Greatest Ninja is a free retro 2D ninja fighting game in the spirit of International Karate and Way of the Exploding Fist. Climb ten belts from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel, and chase the global top 100 high scores. Controls: A/D or arrow keys to move, W to jump, S to crouch, J to punch, K to kick, L to block.")
         }
         v.island_client_only<web.NoMsg>(
             web.IslandSpec { name: "game", src: wasm_url.clone(), trigger: .Load },
             { iv => iv.div { iv =>
                 iv.class("boot")
-                iv.text("Loading Greatest Ninja...")
+                iv.text("Loading The Greatest Ninja...")
             } },
         )
         v.el("noscript", { v =>
             v.p { v =>
                 v.class("noscript-note")
-                v.text("Greatest Ninja is a free old-school ninja fighting game, but it needs JavaScript and WebAssembly to run. Enable JavaScript and reload to play.")
+                v.text("The Greatest Ninja is a free old-school ninja fighting game, but it needs JavaScript and WebAssembly to run. Enable JavaScript and reload to play.")
             }
             v.p { v =>
                 v.class("noscript-note")
@@ -41,14 +41,14 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
             }
         })
     }
-    let h = web.Head.new("Greatest Ninja - old-school ninja fighting game")
-    h.description = "Greatest Ninja is a free old-school 2D ninja fighting game for the browser: climb from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel and chase the global top 100 high scores."
+    let h = web.Head.new("The Greatest Ninja - old-school ninja fighting game")
+    h.description = "The Greatest Ninja is a free old-school 2D ninja fighting game for the browser: climb from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel and chase the global top 100 high scores."
     h.canonical = canonical.clone()
     h.theme_color = "#0b0a12"
     h.color_scheme = "dark"
     h.robots = "index, follow, max-image-preview:large"
     h.meta("author", "Soren Juul")
-    h.meta("keywords", "greatest ninja, ninja game, browser game, retro fighting game, international karate, way of the exploding fist, free online game, high score leaderboard, real-time duel, blood language")
+    h.meta("keywords", "the greatest ninja, ninja game, browser game, retro fighting game, international karate, way of the exploding fist, free online game, high score leaderboard, real-time duel, blood language")
     h.favicon_svg("/favicon.svg")
     h.favicon_png("/favicon-32.png", "32x32")
     h.apple_touch_icon("/apple-touch-icon.png")
@@ -57,24 +57,24 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     h.module_script(c2d_url)
     h.module_script(audio_url)
     h.og = web.OgMeta {
-        site_name: "Greatest Ninja",
-        title: "Greatest Ninja - old-school ninja fighting game",
+        site_name: "The Greatest Ninja",
+        title: "The Greatest Ninja - old-school ninja fighting game",
         description: "A free retro 2D ninja fighting game for the browser, in the spirit of International Karate and Way of the Exploding Fist. Ten belts, ten masters, a global top 100 and real-time duels.",
         url: canonical.clone(),
         image: og_image.clone(),
         image_type: "image/png",
         image_width: "1200",
         image_height: "630",
-        image_alt: "Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge",
+        image_alt: "The Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge",
     }
     h.twitter = web.TwitterMeta {
         card: "summary_large_image",
-        title: "Greatest Ninja - old-school ninja fighting game",
+        title: "The Greatest Ninja - old-school ninja fighting game",
         description: "A free retro 2D ninja fighting game for the browser: ten belts, ten masters, a global top 100 high-score board and real-time duels.",
         image: og_image.clone(),
-        image_alt: "Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge",
+        image_alt: "The Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge",
     }
-    h.add_json_ld("{\"@context\":\"https://schema.org\",\"@type\":\"VideoGame\",\"name\":\"Greatest Ninja\",\"url\":\"${canonical}\",\"image\":\"${og_image}\",\"description\":\"A free old-school 2D ninja fighting game for the browser: climb ten belts, fight ten martial-arts masters, duel a friend in real time and chase the global top 100 high scores.\",\"genre\":[\"Fighting game\",\"Retro game\",\"Arcade\"],\"gamePlatform\":\"Web browser\",\"operatingSystem\":\"Web browser\",\"applicationCategory\":\"Game\",\"inLanguage\":\"en\",\"isAccessibleForFree\":true,\"offers\":{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"},\"author\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"},\"creator\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"},\"publisher\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"}}")
+    h.add_json_ld("{\"@context\":\"https://schema.org\",\"@type\":\"VideoGame\",\"name\":\"The Greatest Ninja\",\"url\":\"${canonical}\",\"image\":\"${og_image}\",\"description\":\"A free old-school 2D ninja fighting game for the browser: climb ten belts, fight ten martial-arts masters, duel a friend in real time and chase the global top 100 high scores.\",\"genre\":[\"Fighting game\",\"Retro game\",\"Arcade\"],\"gamePlatform\":\"Web browser\",\"operatingSystem\":\"Web browser\",\"applicationCategory\":\"Game\",\"inLanguage\":\"en\",\"isAccessibleForFree\":true,\"offers\":{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"},\"author\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"},\"creator\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"},\"publisher\":{\"@type\":\"Person\",\"name\":\"Soren Juul\",\"url\":\"https://github.com/sorenjuul\"}}")
     let d = web.Document.from_view(move h, v)
     d.in_sitemap = true
     d
@@ -90,11 +90,11 @@ priv fn not_found_page(css_url: str) -> web.Document {
         }
         v.p { v =>
             v.class("nf-text")
-            v.text("That page is not on the dojo map. Head back to the title screen to play Greatest Ninja.")
+            v.text("That page is not on the dojo map. Head back to the title screen to play The Greatest Ninja.")
         }
         v.a("/") { v =>
             v.class("back")
-            v.text("Back to Greatest Ninja")
+            v.text("Back to The Greatest Ninja")
         }
         v.p { v =>
             v.class("credit")
@@ -106,8 +106,8 @@ priv fn not_found_page(css_url: str) -> web.Document {
             }
         }
     }
-    let h = web.Head.new("Not found - Greatest Ninja")
-    h.description = "This page does not exist. Return to Greatest Ninja, the free old-school ninja fighting game for the browser."
+    let h = web.Head.new("Not found - The Greatest Ninja")
+    h.description = "This page does not exist. Return to The Greatest Ninja, the free old-school ninja fighting game for the browser."
     h.robots = "noindex"
     h.stylesheet(css_url)
     h.theme_color = "#0b0a12"
@@ -137,7 +137,7 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     if !ok { return false }
 
     let site = web_build.Site.new(out_dir)
-    site.origin = "https://greatest.ninja"
+    site.origin = "https://the.greatest.ninja"
     site.public_dir = "site/public"
     site.runtime_file = "vendor/blood-web/js/blood-dom.js"
 

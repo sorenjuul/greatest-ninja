@@ -1348,7 +1348,7 @@ fn draw_prompt(mut c: web.Canvas2d, s: str, y: f32, t: f32) {
 fn draw_title(mut c: web.Canvas2d, g: Game) {
     c.fill_style("rgba(6,5,12,0.52)")
     c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
-    text_outlined(mut c, "GREATEST", STAGE_W * 0.5, 114.0, 46u32, "#f6e7c8", 1u8, "#2a120c")
+    text_outlined(mut c, "THE GREATEST", STAGE_W * 0.5, 112.0, 40u32, "#f6e7c8", 1u8, "#2a120c")
     text_outlined(mut c, "NINJA", STAGE_W * 0.5, 186.0, 64u32, "#ffd24a", 1u8, "#2a120c")
     text_outlined(mut c, "A DUEL FOR THE BELT", STAGE_W * 0.5, 224.0, 11u32, "#f2c14e", 1u8, "#120c18")
     if g.connecting {

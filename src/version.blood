@@ -2,4 +2,4 @@ namespace gn
 
 /// Game client version, reported with visit/play events so /stats can show which
 /// version players are running. Bump this when releasing a new build.
-pub const GAME_VERSION: str = "1.0.0"
+pub const GAME_VERSION: str = "1.1.0"

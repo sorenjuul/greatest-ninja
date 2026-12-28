@@ -188,6 +188,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (url.hostname === "greatest.ninja" || url.hostname === "www.greatest.ninja" || url.hostname === "www.the.greatest.ninja") {
+      return Response.redirect(new URL(url.pathname + url.search, "https://the.greatest.ninja").toString(), 301);
+    }
     if (path === "/api/duel/new" || path === "/api/duel/ws") {
       if (path === "/api/duel/new" && request.method === "POST") return await duelNew(request, env, url);
       return await duelWsRoute(request, env, url);
@@ -898,30 +901,30 @@ function renderHighscores(payload) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Top 100 high scores - Greatest Ninja</title>
-  <meta name="description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser. Every score was played for real and verified by server-side replay.">
+  <title>Top 100 high scores - The Greatest Ninja</title>
+  <meta name="description" content="The 100 highest scores in The Greatest Ninja, the free old-school ninja fighting game for the browser. Every score was played for real and verified by server-side replay.">
   <meta name="robots" content="index, follow">
   <meta name="author" content="Soren Juul">
-  <link rel="canonical" href="https://greatest.ninja/highscores">
+  <link rel="canonical" href="https://the.greatest.ninja/highscores">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#0b0a12">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Greatest Ninja">
-  <meta property="og:title" content="Top 100 high scores - Greatest Ninja">
-  <meta property="og:description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser.">
-  <meta property="og:url" content="https://greatest.ninja/highscores">
-  <meta property="og:image" content="https://greatest.ninja/og-image.png">
+  <meta property="og:site_name" content="The Greatest Ninja">
+  <meta property="og:title" content="Top 100 high scores - The Greatest Ninja">
+  <meta property="og:description" content="The 100 highest scores in The Greatest Ninja, the free old-school ninja fighting game for the browser.">
+  <meta property="og:url" content="https://the.greatest.ninja/highscores">
+  <meta property="og:image" content="https://the.greatest.ninja/og-image.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge">
+  <meta property="og:image:alt" content="The Greatest Ninja logo: a masked ninja head with a white headband on a gold-rimmed badge">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Top 100 high scores - Greatest Ninja">
-  <meta name="twitter:description" content="The 100 highest scores in Greatest Ninja, the free old-school ninja fighting game for the browser.">
-  <meta name="twitter:image" content="https://greatest.ninja/og-image.png">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Greatest Ninja - Top 100 high scores","url":"https://greatest.ninja/highscores","description":"The 100 highest scores in Greatest Ninja, verified by server-side replay.","isPartOf":{"@type":"WebSite","name":"Greatest Ninja","url":"https://greatest.ninja/"},"author":{"@type":"Person","name":"Soren Juul","url":"https://github.com/sorenjuul"}}</script>
+  <meta name="twitter:title" content="Top 100 high scores - The Greatest Ninja">
+  <meta name="twitter:description" content="The 100 highest scores in The Greatest Ninja, the free old-school ninja fighting game for the browser.">
+  <meta name="twitter:image" content="https://the.greatest.ninja/og-image.png">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"The Greatest Ninja - Top 100 high scores","url":"https://the.greatest.ninja/highscores","description":"The 100 highest scores in The Greatest Ninja, verified by server-side replay.","isPartOf":{"@type":"WebSite","name":"The Greatest Ninja","url":"https://the.greatest.ninja/"},"author":{"@type":"Person","name":"Soren Juul","url":"https://github.com/sorenjuul"}}</script>
   <style>
     @font-face {
       font-family: "Press Start 2P";
@@ -1021,12 +1024,12 @@ function renderHighscores(payload) {
 </head>
 <body>
   <div class="wrap">
-    <div class="kicker">GREATEST NINJA</div>
+    <div class="kicker">THE GREATEST NINJA</div>
     <h1>TOP 100</h1>
     <p class="sub">${escapeHtml(sub)}</p>
     <div class="board">
       <table>
-        <caption class="sr-only">Top 100 Greatest Ninja high scores</caption>
+        <caption class="sr-only">Top 100 The Greatest Ninja high scores</caption>
         <thead>
           <tr>
             <th class="num">#</th>
@@ -1041,10 +1044,10 @@ function renderHighscores(payload) {
       </table>
     </div>
     <footer class="foot">
-      <a class="btn" href="/">PLAY GREATEST NINJA</a>
+      <a class="btn" href="/">PLAY THE GREATEST NINJA</a>
       <a class="btn btn--ghost" href="https://github.com/sorenjuul" target="_blank" rel="noopener">DEVELOPED BY SOREN JUUL</a>
     </footer>
-    <p class="made">Greatest Ninja is a free old-school ninja fighting game for the browser. Every score on this board was played for real and verified by replaying the run on the server.</p>
+    <p class="made">The Greatest Ninja is a free old-school ninja fighting game for the browser. Every score on this board was played for real and verified by replaying the run on the server.</p>
   </div>
 </body>
 </html>

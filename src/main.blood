@@ -202,7 +202,7 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
         v.canvas { v =>
             v.id("game")
             v.class("gn-canvas")
-            v.attr("aria-label", "Greatest Ninja game screen")
+            v.attr("aria-label", "The Greatest Ninja game screen")
             v.on_pointer_down(.Confirm)
         }
         v.div { v =>

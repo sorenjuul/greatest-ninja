@@ -1,14 +1,14 @@
-<p align="center"><img src="assets/icon.svg" alt="Greatest Ninja logo" width="128" height="128"></p>
+<p align="center"><img src="assets/icon.svg" alt="The Greatest Ninja logo" width="128" height="128"></p>
 
-# Greatest Ninja
+# The Greatest Ninja
 
 **Developed by [Soren Juul](https://github.com/sorenjuul)** — [github.com/sorenjuul](https://github.com/sorenjuul) · source: [github.com/sorenjuul/greatest-ninja](https://github.com/sorenjuul/greatest-ninja)
 
 An old-school, one-player 2D ninja fighting game for the browser, in the spirit of *International Karate* (C64) and *Way of the Exploding Fist* (C64/Amiga) — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
 
-Live now on Cloudflare: **https://greatest-ninja.heyworlddk.workers.dev** (Cloudflare Pages / Workers static assets). The custom domain `greatest.ninja` can be attached later — see [Deploy](#deploy).
+Live now on Cloudflare at **https://the.greatest.ninja** (apex `greatest.ninja` redirects there); the workers.dev URL **https://greatest-ninja.heyworlddk.workers.dev** stays available too — see [Deploy](#deploy).
 
-Branding: `assets/icon.svg` is the Greatest Ninja logo, `assets/social-preview.png` (1280×640) is the GitHub repository social preview image (upload it under Settings → Social preview), and the site serves the same logo as `favicon.svg`/`favicon-32.png`/`apple-touch-icon.png` plus `og-image.png` (1200×630) for link previews.
+Branding: `assets/icon.svg` is The Greatest Ninja logo, `assets/social-preview.png` (1280×640) is the GitHub repository social preview image (upload it under Settings → Social preview), and the site serves the same logo as `favicon.svg`/`favicon-32.png`/`apple-touch-icon.png` plus `og-image.png` (1200×630) for link previews.
 
 ## The game
 
@@ -164,7 +164,7 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | `src/*_tests.blood` | Unit and flow tests (`blood test`) |
 | `site/main.blood` | Static site builder (`web_build.Site`); `site/public/outage.html` is the out-of-allowance page |
 | `site/styles.css`, `site/public/` | Page CSS (including name entry, credit link, sr-only SEO text and 404 page), ninja logo favicon + apple-touch-icon, OG image (`og-image.png`), `outage.html`, Press Start 2P font |
-| `assets/icon.svg`, `assets/social-preview.png` | Repo branding: Greatest Ninja logo and GitHub social preview image |
+| `assets/icon.svg`, `assets/social-preview.png` | Repo branding: The Greatest Ninja logo and GitHub social preview image |
 | `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `/duel` and `/duel/<id>` (serves the island with `data-bw-state`), `Leaderboard` Durable Object for the top 100 (challenges, wasm replay verification) and the per-duel room (`/api/duel/init`, `/api/duel/ws`: hibernatable WebSocket pair, relay, `go`, `done`, wipe with `deleteAll()`, TTL alarm) |
 | `worker/game.wasm` | Build artifact: copy of `target/greatest-ninja.wasm` imported by the Worker to verify runs |
 
@@ -219,20 +219,7 @@ Free-tier budget: 100,000 requests/day, 10 ms CPU per invocation. Replay verific
 (`TICK_BATCH` ticks per request) to stay well under the CPU limit; the leaderboard lives in a single
 Durable Object (`idFromName("global")`) with a few storage reads/writes per run.
 
-**Attaching `greatest.ninja` later.** The domain is currently on Simply.com nameservers
-(`ns1-4.simply.com`) and serves an old UnoEuro page (`greatest.ninja is a cat`, 2016); none of
-that is touched while hosting stays on the workers.dev URL. To point the domain at this game:
-
-1. Cloudflare dashboard → **Add a domain** → `greatest.ninja` → Free plan. Cloudflare gives
-   two nameservers (e.g. `xxx.ns.cloudflare.com`).
-2. At Simply.com → domain settings for `greatest.ninja` → **Nameservers** → replace the
-   `ns1-4.simply.com` entries with the two Cloudflare ones; wait for the zone to go **Active**.
-3. Cloudflare dashboard → Workers & Pages → `greatest-ninja` → **Settings → Domains & Routes →
-   Add custom domain** → `greatest.ninja` (and `www.greatest.ninja`). DNS and HTTPS are set
-   up automatically.
-
-Alternatively, `dist/` can be uploaded unchanged by FTP to the existing UnoEuro web root — but
-HTTPS there depends on that hosting plan.
+**Domain: `the.greatest.ninja` + apex redirect.** `greatest.ninja` is a Cloudflare zone (Free plan) with nameservers `elias.ns.cloudflare.com` and `sandy.ns.cloudflare.com` set at Simply.com. The Worker is attached to three custom domains via `routes` in `wrangler.jsonc`: `the.greatest.ninja` (the game), plus `greatest.ninja` and `www.greatest.ninja`, which the Worker answers with a permanent `301` redirect to `https://the.greatest.ninja` (same path and query). `sh deploy.sh` ships the Worker and the custom-domain routes together; Cloudflare creates the DNS records and certificates for custom domains automatically.
 
 ## Tests
 
