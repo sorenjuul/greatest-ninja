@@ -89,10 +89,14 @@ html, body {
 
 .gn--menu .gn-touch { display: none !important; }
 
-.gn-hs {
+.gn-top {
   position: absolute;
   top: 12px;
   right: 12px;
+  display: flex;
+  gap: 8px;
+}
+.gn-hs {
   font-family: "Press Start 2P", monospace;
   font-size: 10px;
   letter-spacing: 1px;
@@ -105,6 +109,46 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 .gn-hs:active { background: rgba(255, 210, 74, 0.25); }
+.gn-hs--duel { color: #ff8a6a; border-color: rgba(255, 138, 106, 0.6); }
+.gn-hs--duel:active { background: rgba(255, 138, 106, 0.25); }
+
+.gn-duel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(90vw, 560px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  font-family: "Press Start 2P", monospace;
+  color: #f6efe0;
+  padding: 24px 20px;
+  border: 2px solid rgba(242, 193, 78, 0.55);
+  border-radius: 14px;
+  background: rgba(10, 8, 20, 0.94);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6), 0 0 40px rgba(255, 210, 74, 0.1);
+}
+.gn-duel-kicker { font-size: 16px; letter-spacing: 1px; color: #ffd24a; }
+.gn-duel-sub { font-size: 8px; line-height: 1.8; letter-spacing: 1px; color: rgba(244, 241, 232, 0.7); }
+.gn-duel-link {
+  width: 100%;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  text-align: center;
+  color: #140c14;
+  background: #ffe9a8;
+  border: 0;
+  border-radius: 8px;
+  padding: 12px 8px;
+  outline: 2px solid #ffd24a;
+  outline-offset: 2px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.gn-duel-status { font-size: 9px; line-height: 1.8; letter-spacing: 1px; color: #f2c14e; }
 
 .gn-name {
   position: absolute;
@@ -134,7 +178,6 @@ html, body {
   font-size: 16px;
   letter-spacing: 2px;
   text-align: center;
-  text-transform: uppercase;
   color: #140c14;
   background: #ffe9a8;
   border: 0;

@@ -34,6 +34,9 @@ const HOST_WINDOW_SCROLL = 17;
 const HOST_WINDOW_BLUR = 18;
 const HOST_AUDIO_MSG = 19;
 const HOST_PORT = 20;
+const HOST_WS_OPEN = 21;
+const HOST_WS_MSG = 22;
+const HOST_WS_CLOSE = 23;
 
 const TRAP_NAMES = [
   "", "integer_overflow", "division_by_zero", "shift_out_of_bounds", "bounds_check",
@@ -795,6 +798,7 @@ export async function mountWasm(srcOrBytes, root, { state = "", entry = "", resu
   const rafIds = new Set();
   const timeoutIds = new Set();
   const fetches = new Map(); // reqId -> AbortController
+  const sockets = new Map(); // reqId -> WebSocket
   const observers = new Set();
   const cleanups = [];
   const subs = new Set();
@@ -1302,6 +1306,37 @@ export async function mountWasm(srcOrBytes, root, { state = "", entry = "", resu
         }
         return;
       }
+      case 31: { // CMD_WS_OPEN (reqId = socket id, payload = url, relative allowed)
+        const WS = win?.WebSocket || (typeof WebSocket !== "undefined" ? WebSocket : undefined);
+        if (!WS) { notify(HOST_WS_CLOSE, reqId, "unsupported"); return; }
+        let u = td.decode(payload);
+        try {
+          const base = win?.location?.href || (typeof location !== "undefined" ? location.href : "");
+          const abs = new URL(u, base);
+          if (abs.protocol === "http:") abs.protocol = "ws:";
+          else if (abs.protocol === "https:") abs.protocol = "wss:";
+          u = abs.toString();
+        } catch {}
+        const ws = new WS(u);
+        sockets.set(reqId, ws);
+        ws.onopen = () => { if (!closed) notify(HOST_WS_OPEN, reqId, ""); };
+        ws.onmessage = (ev) => { if (!closed) notify(HOST_WS_MSG, reqId, typeof ev.data === "string" ? ev.data : ""); };
+        ws.onclose = (ev) => {
+          if (sockets.get(reqId) === ws) sockets.delete(reqId);
+          if (!closed) notify(HOST_WS_CLOSE, reqId, String((ev && ev.code) || 0));
+        };
+        return;
+      }
+      case 32: { // CMD_WS_SEND (payload = text)
+        const ws = sockets.get(reqId);
+        if (ws && ws.readyState === 1) ws.send(td.decode(payload));
+        return;
+      }
+      case 33: { // CMD_WS_CLOSE
+        const ws = sockets.get(reqId);
+        if (ws) { sockets.delete(reqId); try { ws.close(); } catch {} }
+        return;
+      }
       default:
         return;
     }
@@ -1343,6 +1378,8 @@ export async function mountWasm(srcOrBytes, root, { state = "", entry = "", resu
     timeoutIds.clear();
     for (const ctl of fetches.values()) { try { ctl.abort(); } catch {} }
     fetches.clear();
+    for (const ws of sockets.values()) { try { ws.close(); } catch {} }
+    sockets.clear();
     for (const ob of observers) {
       try { ob.disconnect?.(); } catch {}
     }

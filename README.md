@@ -36,9 +36,19 @@ So the better you fight — clean hits, combos, counters, shutouts, sweeps and h
 
 - The **title screen** shows the current #1 high score (name + score), the number of places taken, or the cutoff score once the board is full, and a **TOP 100** link to the leaderboard page.
 - The **top 100** leaderboard is stored in a Cloudflare **Durable Object** (`Leaderboard`, SQLite-backed, free plan) as a single global, single-threaded list. The title screen reads the top 3 and the cutoff from it.
-- When a run ends with a score of more than 0 and it would enter the top 100 (the board has fewer than 100 entries, or your score beats the 100th), the game opens a **name entry** screen: type a name or alias (up to 12 characters, A–Z 0–9 space `_ - .`), submit, and your score is verified and placed. Your name is remembered in `localStorage`. You can SKIP to leave the board untouched.
+- When a run ends with a score of more than 0 and it would enter the top 100 (the board has fewer than 100 entries, or your score beats the 100th), the game opens a **name entry** screen: type a name or alias (up to 12 characters — letters and digits in any script, including æøå/ÆØÅ and other accented letters, plus space `_ - .`; uppercase; other punctuation is dropped), submit, and your score is verified and placed. Your name is remembered in `localStorage`. You can SKIP to leave the board untouched.
 - **Separate leaderboard page: `/highscores`** — server-rendered by the Worker from the Durable Object, listing all 100 best runs with place, name, score and the belt/dan reached.
 - The result screen shows either `TOP 100 ENTRY SECURED — RANK #n` or a reason (did not make the top 100, run expired, could not be verified, network error).
+
+### Real-time duel (1v1 via share link)
+
+- Open `/duel` (the **DUEL** chip next to TOP 100 on the title screen): type your name, press **CREATE LINK**, and send the URL (`/duel/<16-hex id>`) to your rival.
+- Your rival opens the link, types a name and presses **JOIN DUEL**. Both pages connect a WebSocket to a **Durable Object room** created for that duel id (`idFromName("duel:" + id)`). The room holds the game state (names, match seed, who is present, the `go` signal) and relays the input frames between the two players.
+- The match is **best of 5 rounds — first to 3 round wins** takes the duel; a round is still first to 6 round points. **There is no score in duel mode** (no score in the HUD, no hit/combo/round/belt bonuses, nothing submitted to the top 100).
+- The fight runs in **deterministic lockstep**: both browsers run the same Blood wasm from tick 0 with the room's seed; each client samples its own input byte per 120 Hz tick and sends it in small batches (4 ticks) over the WebSocket, applied to the two fighters (the rival's left/right is mirrored). Each client schedules its own inputs a few ticks ahead (`D = RTT ticks + batch + margin`, clamped 12–40 ticks) so the match runs smoothly; if the rival's input has not arrived yet the simulation simply waits (no prediction, no desync). The host is the black ninja (left), the guest the plum ninja (right); both names are shown in the HUD.
+- When the match ends both sides show the result (`YOU WIN THE DUEL 3–1` / `DUEL LOST 1–3`); Enter returns to the title. Once both players are done the Durable Object wipes its storage and closes the room, so the link stops working (`THIS DUEL HAS ENDED`); abandoned rooms are removed by an alarm after an hour. If the rival leaves or the socket drops, the other side sees `CONNECTION LOST`.
+
+**Duel wire protocol** (WebSocket `/api/duel/ws?id=<id>&role=p|o`, text frames): `hi <name>` → the room answers both players `go <seed>|<pName>|<oName>` once both are present; `in <tick> <hex>` input batches are relayed to the rival; `ping <ms>` → `pong <ms>` (answered by the room, used to measure RTT); `done` from each player → the room is wiped and closed; `bye` or a dropped socket → the rival gets `peer-left`; a socket for an unknown or finished room gets `gone` and close code 4004.
 
 ### Anti-cheat: server-side replay verification
 
@@ -62,6 +72,7 @@ Because Workers Free allows 10 ms CPU per request, replay is chunked: `POST /api
 | `/api/top?limit=N` | GET | `count <n>`, `cutoff <score>`, then `name|score|rank|cleared` lines |
 | `/highscores` | GET | HTML leaderboard page (top 100) |
 | `/api/reset` | POST + header `x-admin-key` | `ok reset` — clears the board and pending challenges. Only works when the Worker secret `ADMIN_KEY` is set and matches the header; otherwise 404. (`printf '%s' KEY | npx wrangler secret put ADMIN_KEY` / `npx wrangler secret delete ADMIN_KEY`) |
+| `/api/admin/board` | POST + header `x-admin-key` | Owner moderation, same `ADMIN_KEY` gate: body `{ remove: ["NAME"], rename: [{ from: "OLD", to: "NEW" }] }` → `ok <changed>` |
 
 If `/api/start` is unreachable (e.g. serving `dist/` with a plain static server), the game switches to an **OFFLINE** mode: you can still play, but runs are not submitted and no name entry is offered.
 
@@ -88,7 +99,7 @@ Everything that runs in the browser — the game loop, fighters, AI, hit rules, 
 It runs on **blood-web**, Anomaly's web platform for Blood:
 
 - `pkg/web` (`web.View`, `web.Cmds`, `web.IslandHost`) drives a single lazy-loaded WASM island.
-- `js/blood-dom.min.js` is the BWOP DOM microkernel that loads the island and pumps host commands.
+- `js/blood-dom.js` is the BWOP DOM microkernel that loads the island and pumps host commands. Our vendored copy adds three host commands for WebSocket (`CMD_WS_OPEN/SEND/CLOSE` kinds 31–33; host events 21–23 arrive in Blood as `HostEvent.Unknown`) used by the real-time duel; the site loads this unminified file (`blood-dom.min.js` is untouched upstream output).
 - `js/blood-canvas2d.min.js` applies the game's BWC2 Canvas 2D command buffer (`web.Canvas2d`) every animation frame. The game renders in a fixed 960×540 logical stage letterboxed to any viewport, with all motion driven by a 120 Hz fixed-timestep simulation and rendered on every `requestAnimationFrame` — so it stays smooth on 60 Hz, 120 Hz and 160 Hz displays.
 - `js/blood-audio.min.js` applies the BWAU Web Audio command buffer (`web.AudioBuf`): 15 synthesized sound effects plus a looping chiptune fight track, generated as PCM in Blood. Audio starts on your first keypress/tap: the AudioContext is only created and resumed inside that gesture, so browsers' autoplay policy is satisfied with no console warning.
 - `pkg/web_build` (`web_build.Site`) statically renders `index.html`, content-hashes assets, and emits `_headers`, `sitemap.xml` and `robots.txt`.
@@ -100,8 +111,9 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | File | Role |
 | --- | --- |
 | `src/main.blood` | WASM exports (`bw_open`, `bw_mount`, `bw_event`, `bw_notify`, `bw_flush`, ...), DOM view with the canvas, touch controls, title TOP 100 link and name-entry box, host-event/fetch routing |
-| `src/game.blood` | Game state machine (Title → Intro → Ready → Fight → RoundEnd → MatchEnd → Defeat/Victory/NameEntry/Result), fixed-timestep loop, scoring, input transcript recording, hit resolution, opponent AI, effects, input handlers |
+| `src/game.blood` | Game state machine (Title → Intro → Ready → Fight → RoundEnd → MatchEnd → Defeat/Victory/NameEntry/Result), fixed-timestep loop, scoring, input transcript recording, hit resolution, opponent AI, effects, input handlers, duel mode hooks |
 | `src/net.blood` | Score formatting, name sanitizing, `/api/top` parsing, challenge/top/submit reply handling, title reset, name entry submit flow |
+| `src/duel.blood` | Real-time 1v1 duel: WebSocket host commands, room protocol (`hi`/`go`/`in`/`ping`/`pong`/`peer-left`/`gone`), input rings + hex batches, lockstep stepping, duel rules (best of 5, no score), lobby actions |
 | `src/replay.blood` | Headless replay exports (`gn_replay_begin`, `gn_replay_run`, `gn_replay_byte`, `gn_replay_info`, `gn_replay_end`) used by the Durable Object to verify a run |
 | `src/fighter.blood` | Fighter state machine, move table (startup/active/recovery, reach, height, knockdown), hit evaluation |
 | `src/ladder.blood` | The ten belts, opponents and AI difficulty numbers |
@@ -111,7 +123,7 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | `src/*_tests.blood` | Unit and flow tests (`blood test`) |
 | `site/main.blood` | Static site builder (`web_build.Site`) |
 | `site/styles.css`, `site/public/` | Page CSS (including name entry and TOP 100 link), favicon, Press Start 2P font |
-| `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `Leaderboard` Durable Object (challenges, wasm replay verification, top 100 storage) |
+| `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `/duel` and `/duel/<id>` (serves the island with `data-bw-state`), `Leaderboard` Durable Object for the top 100 (challenges, wasm replay verification) and the per-duel room (`/api/duel/init`, `/api/duel/ws`: WebSocket pair, relay, `go`, `done`, wipe with `deleteAll()`, TTL alarm) |
 | `worker/game.wasm` | Build artifact: copy of `target/greatest-ninja.wasm` imported by the Worker to verify runs |
 
 ## Build
@@ -186,4 +198,4 @@ HTTPS there depends on that hosting plan.
 blood --db target/blood-store test
 ```
 
-Covers move timings, stance/height rules (crouch vs high, jump vs low, block vs sweep), round points, the run scoring system (hits, combos, counters, knockoffs, blocks, round/bout bonuses), round/match/defeat/title flow, name-entry qualification, challenge/top/submit reply parsing, name and score formatting, AI ladder ordering, a bot that plays and beats the white belt end to end, and a **recorded run that replays headlessly through `gn_replay_*` to the exact same final score** — the same verification the Durable Object runs.
+Covers move timings, stance/height rules (crouch vs high, jump vs low, block vs sweep), round points, the run scoring system (hits, combos, counters, knockoffs, blocks, round/bout bonuses), round/match/defeat/title flow, name-entry qualification, challenge/top/submit reply parsing, name and score formatting, duel rules (best of 5, first to 3, no score, mirrored input bytes, hex input batches, primed delay), AI ladder ordering, a bot that plays and beats the white belt end to end, and a **recorded run that replays headlessly through `gn_replay_*` to the exact same final score** — the same verification the Durable Object runs.

@@ -10,6 +10,8 @@ const MAX_BODY = 500000;
 // for the next slice via /api/continue.
 const TICK_BATCH = 6000;
 const MAX_SESSIONS = 8;
+const DUEL_ID_RE = /^[0-9a-f]{16}$/;
+const DUEL_TTL_MS = 60 * 60 * 1000;
 
 const BELT_TITLES = [
   "WHITE BELT", "YELLOW BELT", "ORANGE BELT", "GREEN BELT", "BLUE BELT",
@@ -22,14 +24,23 @@ const text = (body, status = 200) =>
     headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
   });
 
+function upperChar(ch) {
+  const up = ch.toUpperCase();
+  return [...up].length === 1 ? up : ch;
+}
+
 function cleanName(raw) {
-  const s = String(raw ?? "")
-    .toUpperCase()
-    .replace(/[^A-Z0-9 _.-]/g, "")
-    .replace(/^\s+/, "")
-    .slice(0, 12)
-    .replace(/\s+$/, "");
-  return s.length ? s : "NINJA";
+  let out = "";
+  let n = 0;
+  for (const ch of String(raw ?? "").trim()) {
+    if (n >= 12) break;
+    if (/^[\p{L}\p{N}]$/u.test(ch) || ch === " " || ch === "_" || ch === "-" || ch === ".") {
+      out += upperChar(ch);
+      n++;
+    }
+  }
+  out = out.trimEnd();
+  return out.length ? out : "NINJA";
 }
 
 function hex(bytes) {
@@ -50,15 +61,68 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+async function duelNew(request, env, url) {
+  let body;
+  try {
+    body = JSON.parse(await request.text());
+  } catch {
+    return text("ERR badreq");
+  }
+  const id = hex(crypto.getRandomValues(new Uint8Array(8)));
+  const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("duel:" + id));
+  const res = await stub.fetch(
+    new Request("https://duel.internal/api/duel/init", {
+      method: "POST",
+      body: JSON.stringify({ id, name: cleanName(body && body.name) }),
+    }),
+  );
+  if (res.status !== 200) return text("ERR server", 500);
+  return text(`ok ${id} ${url.origin}`);
+}
+
+async function duelWsRoute(request, env, url) {
+  const id = url.searchParams.get("id") || "";
+  if (!DUEL_ID_RE.test(id)) return text("ERR badreq", 400);
+  if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return text("ERR upgrade", 400);
+  const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("duel:" + id));
+  return stub.fetch(request);
+}
+
+async function duelPage(env, url) {
+  const rest = url.pathname.slice("/duel".length).replace(/^\/+/, "").replace(/\/+$/, "");
+  let state;
+  if (rest === "") state = "duel:new";
+  else if (DUEL_ID_RE.test(rest)) state = "duel:" + rest;
+  else {
+    const nf = await env.ASSETS.fetch(new Request(new URL("/404.html", url).toString(), { method: "GET" }));
+    return new Response(nf.body, { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  const page = await env.ASSETS.fetch(new Request(new URL("/index.html", url).toString(), { method: "GET" }));
+  if (!page.ok) return page;
+  const html = (await page.text()).replace('data-bw-island="game"', `data-bw-island="game" data-bw-state="${state}"`);
+  return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === "/api/duel/new" || path === "/api/duel/ws") {
+      if (path === "/api/duel/new" && request.method === "POST") return await duelNew(request, env, url);
+      return await duelWsRoute(request, env, url);
+    }
+    if (path === "/duel" || path === "/duel/" || path.startsWith("/duel/")) return await duelPage(env, url);
     if (path === "/api/start" || path === "/api/submit" || path === "/api/continue" || path === "/api/top") {
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
       return stub.fetch(request);
     }
     if (path === "/api/reset" && request.method === "POST") {
+      const key = env.ADMIN_KEY;
+      if (!key || request.headers.get("x-admin-key") !== key) return text("ERR notfound", 404);
+      const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
+      return stub.fetch(request);
+    }
+    if (path === "/api/admin/board" && request.method === "POST") {
       const key = env.ADMIN_KEY;
       if (!key || request.headers.get("x-admin-key") !== key) return text("ERR notfound", 404);
       const stub = env.LEADERBOARD.get(env.LEADERBOARD.idFromName("global"));
@@ -92,6 +156,7 @@ export class Leaderboard {
     this.env = env;
     this.sessions = new Map();
     this.exports = null;
+    this.room = null;
   }
 
   wasm() {
@@ -111,10 +176,163 @@ export class Leaderboard {
       if (path === "/api/submit" && request.method === "POST") return await this.submit(request);
       if (path === "/api/continue" && request.method === "POST") return await this.continueSession(request);
       if (path === "/api/reset" && request.method === "POST") return await this.reset();
+      if (path === "/api/admin/board" && request.method === "POST") return await this.adminBoard(request);
+      if (path === "/api/duel/init" && request.method === "POST") return await this.duelInit(request);
+      if (path === "/api/duel/ws") return await this.duelWs(request);
     } catch (err) {
       return text("ERR server", 500);
     }
     return text("ERR notfound", 404);
+  }
+
+  async duelInit(request) {
+    let body;
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      return text("ERR badreq");
+    }
+    const id = String(body.id || "");
+    if (!DUEL_ID_RE.test(id)) return text("ERR badreq");
+    const rand = crypto.getRandomValues(new Uint8Array(8));
+    const lo = (rand[0] | (rand[1] << 8) | (rand[2] << 16) | (rand[3] << 24)) >>> 0;
+    const hi = (rand[4] | (rand[5] << 8) | (rand[6] << 16) | (rand[7] << 24)) >>> 0;
+    const hostName = cleanName(body.name);
+    await this.storage.put("room", { id, hostName, lo, hi, at: Date.now() });
+    await this.storage.setAlarm(Date.now() + DUEL_TTL_MS);
+    this.room = this.makeRoom({ id, hostName, lo, hi });
+    return text("ok " + id);
+  }
+
+  makeRoom(stored) {
+    return {
+      ...stored,
+      sockets: { p: null, o: null },
+      names: { p: stored.hostName || "", o: "" },
+      hello: { p: false, o: false },
+      done: { p: false, o: false },
+      paired: false,
+      closed: false,
+    };
+  }
+
+  async duelRoom() {
+    if (this.room) return this.room;
+    const stored = await this.storage.get("room");
+    if (!stored) return null;
+    this.room = this.makeRoom(stored);
+    return this.room;
+  }
+
+  duelMaybeGo(room) {
+    if (room.closed || room.paired) return;
+    if (!(room.sockets.p && room.sockets.o && room.hello.p && room.hello.o)) return;
+    room.paired = true;
+    room.done = { p: false, o: false };
+    const seed = ((BigInt(room.hi >>> 0) << 32n) | BigInt(room.lo >>> 0)).toString();
+    const go = `go ${seed}|${room.names.p}|${room.names.o}`;
+    for (const r of ["p", "o"]) {
+      try {
+        room.sockets[r].send(go);
+      } catch {}
+    }
+  }
+
+  async duelWipe(room) {
+    if (!room || room.closed) return;
+    room.closed = true;
+    for (const r of ["p", "o"]) {
+      const ws = room.sockets[r];
+      room.sockets[r] = null;
+      if (ws) {
+        try {
+          ws.close(1000, "done");
+        } catch {}
+      }
+    }
+    if (this.room === room) this.room = null;
+    try {
+      await this.storage.deleteAlarm();
+    } catch {}
+    await this.storage.deleteAll();
+  }
+
+  async duelWs(request) {
+    const url = new URL(request.url);
+    const role = url.searchParams.get("role") === "o" ? "o" : "p";
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return text("ERR upgrade", 400);
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+    const room = await this.duelRoom();
+    if (!room || room.closed) {
+      try {
+        server.send("gone");
+        server.close(4004, "duel gone");
+      } catch {}
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const other = role === "p" ? "o" : "p";
+    const prev = room.sockets[role];
+    if (prev) {
+      try {
+        prev.close(4001, "replaced");
+      } catch {}
+    }
+    room.sockets[role] = server;
+    room.hello[role] = false;
+    room.paired = false;
+    const send = (ws, s) => {
+      try {
+        ws.send(s);
+      } catch {}
+    };
+    const drop = () => {
+      if (room.sockets[role] !== server) return;
+      room.sockets[role] = null;
+      room.hello[role] = false;
+      room.paired = false;
+      const peer = room.sockets[other];
+      if (peer) send(peer, "peer-left");
+      if (!room.sockets.p && !room.sockets.o) this.state.waitUntil(this.duelWipe(room));
+    };
+    server.addEventListener("message", (ev) => {
+      const msg = String(ev.data);
+      if (msg.startsWith("hi ")) {
+        room.names[role] = cleanName(msg.slice(3));
+        room.hello[role] = true;
+        this.duelMaybeGo(room);
+        return;
+      }
+      if (msg.startsWith("ping ")) {
+        send(server, "pong " + msg.slice(5));
+        return;
+      }
+      if (msg === "bye") {
+        drop();
+        return;
+      }
+      if (msg === "done") {
+        room.done[role] = true;
+        const peer = room.sockets[other];
+        if (peer) send(peer, "done");
+        if (room.done.p && room.done.o) this.state.waitUntil(this.duelWipe(room));
+        return;
+      }
+      if (room.paired) {
+        const peer = room.sockets[other];
+        if (peer) send(peer, msg);
+      }
+    });
+    server.addEventListener("close", drop);
+    server.addEventListener("error", drop);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async alarm() {
+    if (this.room) await this.duelWipe(this.room);
+    else await this.storage.deleteAll();
   }
 
   async start() {
@@ -152,6 +370,40 @@ export class Leaderboard {
     for (const key of all.keys()) await this.storage.delete(key);
     await this.storage.delete("top");
     return text("ok reset");
+  }
+
+  async adminBoard(request) {
+    let body;
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      return text("ERR badreq");
+    }
+    const removeNames = Array.isArray(body.remove) ? body.remove : null;
+    const renameList = Array.isArray(body.rename) ? body.rename : null;
+    if (!removeNames && !renameList) return text("ERR badreq");
+    const remove = new Set((removeNames || []).map((s) => cleanName(s)));
+    const rename = new Map();
+    for (const r of renameList || []) {
+      if (r && typeof r.from === "string" && typeof r.to === "string") rename.set(cleanName(r.from), cleanName(r.to));
+    }
+    const list = (await this.storage.get("top")) || [];
+    const kept = [];
+    let changed = 0;
+    for (const e of list) {
+      if (remove.has(e.name)) {
+        changed++;
+        continue;
+      }
+      const next = rename.get(e.name);
+      if (next) {
+        e.name = next;
+        changed++;
+      }
+      kept.push(e);
+    }
+    await this.storage.put("top", kept);
+    return text(`ok ${changed}`);
   }
 
   async top(url) {
@@ -426,7 +678,6 @@ function renderHighscores(payload) {
       box-shadow: 0 4px 0 #8a5a12;
     }
     .btn--ghost { background: transparent; color: #f4f1e8; border: 2px solid rgba(244, 241, 232, 0.35); box-shadow: none; }
-    .note { text-align: center; margin-top: 18px; font-size: 12px; color: rgba(244, 241, 232, 0.45); }
     @media (max-width: 560px) {
       td.rank, th.col-rank { display: none; }
       td { font-size: 13px; }
@@ -456,7 +707,6 @@ function renderHighscores(payload) {
     <div class="foot">
       <a class="btn" href="/">PLAY GREATEST NINJA</a>
     </div>
-    <p class="note">Every score on this board is re-simulated from the player's inputs on the server before it is accepted.</p>
   </div>
 </body>
 </html>

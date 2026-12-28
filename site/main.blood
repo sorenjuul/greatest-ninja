@@ -60,7 +60,7 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     let out_dir = if args.len() > 0u64 { args[0].clone() } else { "dist" }
 
     let ok = require_file("site/styles.css", "run from the repository root")?
-        && require_file("vendor/blood-web/js/blood-dom.min.js", "vendor blood-web")?
+        && require_file("vendor/blood-web/js/blood-dom.js", "vendor blood-web")?
         && require_file("vendor/blood-web/js/blood-canvas2d.min.js", "vendor blood-web")?
         && require_file("vendor/blood-web/js/blood-audio.min.js", "vendor blood-web")?
         && require_file("target/greatest-ninja.wasm", "sh build.sh")?
@@ -69,7 +69,7 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     let site = web_build.Site.new(out_dir)
     site.origin = "https://greatest.ninja"
     site.public_dir = "site/public"
-    site.runtime_file = "vendor/blood-web/js/blood-dom.min.js"
+    site.runtime_file = "vendor/blood-web/js/blood-dom.js"
 
     let css_url = site.add_asset("styles.css", "site/styles.css")?
     let c2d_url = site.add_asset("blood-canvas2d.js", "vendor/blood-web/js/blood-canvas2d.min.js")?

@@ -15,6 +15,10 @@ pub enum Msg {
     NameKey
     NameSubmit
     NameSkip
+    DuelCreate
+    DuelCopy
+    DuelJoin
+    DuelBack
 }
 
 fn touch_btn(mut v: web.View<Msg>, class: str, label: str, shown: str, which: u8) {
@@ -74,8 +78,125 @@ fn name_entry_box(g: Game, mut v: web.View<Msg>) {
     }
 }
 
+fn duel_host_box(g: Game, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("gn-duel")
+        v.div { v => v.class("gn-duel-kicker"); v.text("DUEL A FRIEND") }
+        v.div { v => v.class("gn-duel-sub"); v.text("REAL-TIME 1V1 - BEST OF 5 - FIRST TO 3 ROUNDS - NO SCORE") }
+        if g.net_link.len() > 0u64 {
+            v.div { v => v.class("gn-name-label"); v.text("SEND THIS LINK TO YOUR RIVAL") }
+            v.input { v =>
+                v.id("gn-duel-link")
+                v.class("gn-duel-link")
+                v.type_attr("text")
+                v.attr("readonly", "readonly")
+                v.value_prop(g.net_link)
+                v.on_focus(.DuelCopy)
+            }
+            v.div { v =>
+                v.class("gn-name-row")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn")
+                    v.on_click(.DuelCopy)
+                    v.text(if g.net_copied { "COPIED" } else { "COPY LINK" })
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn gn-btn--ghost")
+                    v.on_click(.DuelBack)
+                    v.text("LEAVE")
+                }
+            }
+        } else {
+            v.div { v => v.class("gn-name-label"); v.text("YOUR NAME") }
+            v.input { v =>
+                v.id("gn-name-input")
+                v.class("gn-name-input")
+                v.type_attr("text")
+                v.attr("maxlength", "12")
+                v.attr("autocomplete", "off")
+                v.placeholder("NINJA")
+                v.value_prop(g.name)
+                v.on_input(.NameInput)
+                v.on_keydown(.NameKey)
+            }
+            v.div { v =>
+                v.class("gn-name-row")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn")
+                    v.on_click(.DuelCreate)
+                    v.text("CREATE LINK")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn gn-btn--ghost")
+                    v.on_click(.DuelBack)
+                    v.text("BACK")
+                }
+            }
+        }
+        let st = duel_status(g)
+        if st.len() > 0u64 {
+            v.div { v => v.class("gn-duel-status"); v.text(st) }
+        }
+    }
+}
+
+fn duel_guest_box(g: Game, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("gn-duel")
+        v.div { v => v.class("gn-duel-kicker"); v.text("DUEL CHALLENGE") }
+        v.div { v => v.class("gn-duel-sub"); v.text("REAL-TIME 1V1 - BEST OF 5 - FIRST TO 3 ROUNDS - NO SCORE") }
+        if g.net_phase == 1u8 {
+            v.div { v => v.class("gn-name-label"); v.text("YOUR NAME") }
+            v.input { v =>
+                v.id("gn-name-input")
+                v.class("gn-name-input")
+                v.type_attr("text")
+                v.attr("maxlength", "12")
+                v.attr("autocomplete", "off")
+                v.placeholder("NINJA")
+                v.value_prop(g.name)
+                v.on_input(.NameInput)
+                v.on_keydown(.NameKey)
+            }
+            v.div { v =>
+                v.class("gn-name-row")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn")
+                    v.on_click(.DuelJoin)
+                    v.text("JOIN DUEL")
+                }
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn gn-btn--ghost")
+                    v.on_click(.DuelBack)
+                    v.text("BACK")
+                }
+            }
+        } else {
+            v.div { v =>
+                v.class("gn-name-row")
+                v.button { v =>
+                    v.type_attr("button")
+                    v.class("gn-btn")
+                    v.on_click(.DuelBack)
+                    v.text("BACK TO TITLE")
+                }
+            }
+        }
+        let st = duel_status(g)
+        if st.len() > 0u64 {
+            v.div { v => v.class("gn-duel-status"); v.text(st) }
+        }
+    }
+}
+
 pub fn draw(g: Game, mut v: web.View<Msg>) {
-    let menu = g.phase == Phase.Title || g.phase == Phase.NameEntry || g.phase == Phase.Result
+    let menu = g.phase == Phase.Title || g.phase == Phase.NameEntry || g.phase == Phase.Result || g.net_ui != 0u8
     v.div { v =>
         v.class(if menu { "gn gn--menu" } else { "gn" })
         v.canvas { v =>
@@ -102,14 +223,26 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
                 touch_btn(mut v, "tbtn tbtn--act tbtn--punch", "Punch", "PUNCH", 4u8)
             }
         }
-        if g.phase == Phase.Title {
-            v.a("/highscores") { v =>
-                v.class("gn-hs")
-                v.text("TOP 100")
+        if g.phase == Phase.Title && g.net_ui == 0u8 {
+            v.div { v =>
+                v.class("gn-top")
+                v.a("/highscores") { v =>
+                    v.class("gn-hs")
+                    v.text("TOP 100")
+                }
+                v.a("/duel") { v =>
+                    v.class("gn-hs gn-hs--duel")
+                    v.text("DUEL")
+                }
             }
         }
         if g.phase == Phase.NameEntry {
             name_entry_box(g, mut v)
+        }
+        if g.net_ui == 1u8 {
+            duel_host_box(g, mut v)
+        } else if g.net_ui == 2u8 {
+            duel_guest_box(g, mut v)
         }
     }
 }
@@ -145,11 +278,26 @@ pub fn on(mut g: Game, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) ->
         .NameKey => {
             let cols = split_by(ev.value, 9u8)
             let key = if cols.len() > 0u64 { cols[0].clone() } else { "" }
-            if key == "Enter" || key == "NumpadEnter" { g.want_submit = true }
-            else if key == "Escape" { g.want_skip = true }
+            if key == "Enter" || key == "NumpadEnter" {
+                if g.net_ui == 1u8 && g.net_phase == 1u8 { duel_host_create(mut g, mut cmds) }
+                else if g.net_ui == 2u8 && g.net_phase == 1u8 { duel_guest_join(mut g, mut cmds) }
+                else if g.net_ui == 0u8 { g.want_submit = true }
+            } else if key == "Escape" && g.net_ui == 0u8 {
+                g.want_skip = true
+            }
         }
         .NameSubmit => { g.want_submit = true }
         .NameSkip => { g.want_skip = true }
+        .DuelCreate => { duel_host_create(mut g, mut cmds) }
+        .DuelCopy => {
+            if g.net_link.len() > 0u64 && !g.net_copied {
+                web.Cmds.clipboard_write(mut cmds, g.net_link)
+                g.net_copied = true
+                g.ui_dirty = true
+            }
+        }
+        .DuelJoin => { duel_guest_join(mut g, mut cmds) }
+        .DuelBack => { to_title(mut g, mut cmds) }
     }
     process_wants(mut g, mut cmds)
     flush_audio(mut g, mut cmds)
@@ -162,7 +310,19 @@ pub fn notify(mut g: Game, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
             g.vw = fe.vw.to_f32()
             g.vh = fe.vh.to_f32()
             g.dpr = fe.dpr.to_f32()
-            step_game(mut g, fe.dt_ms.to_f32(), mut cmds)
+            let dt = fe.dt_ms.to_f32()
+            let cdt = if dt > 100.0 { 100.0 } else if dt < 0.0 { 0.0 } else { dt }
+            g.net_clock += cdt
+            if g.net_phase == 4u8 {
+                duel_net_frame(mut g, dt, mut cmds)
+            } else if g.net_phase == 6u8 && g.duel {
+                if g.confirm_edge {
+                    g.confirm_edge = false
+                    to_title(mut g, mut cmds)
+                }
+            } else {
+                step_game(mut g, dt, mut cmds)
+            }
             render_frame(g, mut cmds)
             flush_audio(mut g, mut cmds)
             cmds.raf(REQ_RAF)
@@ -204,6 +364,15 @@ pub fn notify(mut g: Game, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
         .FetchErr(id, _) if id == REQ_SUBMIT => {
             if g.submitting { finish_result(mut g, false, "network") }
         }
+        .FetchOk(id, reply) if id == REQ_DUEL_NEW => {
+            on_duel_new_reply(mut g, mut cmds, reply)
+        }
+        .FetchErr(id, _) if id == REQ_DUEL_NEW => {
+            if g.net_ui == 1u8 && g.net_phase == 9u8 { duel_conn_fail(mut g) }
+        }
+        .Unknown(kind, req, payload) => {
+            on_duel_ws(mut g, mut cmds, kind, req, payload)
+        }
         _ => {}
     }
     let mode = ui_mode_of(g)
@@ -222,8 +391,21 @@ pub fn notify(mut g: Game, ev: web.HostEvent, mut cmds: web.Cmds<Msg>) -> bool {
 }
 
 @export("bw_open")
-pub fn bw_open(_init_bytes: [u8]) -> u64 {
-    std.hot.box_new(web.IslandHost.new<Game, Msg>(Game.new()))
+pub fn bw_open(init_bytes: [u8]) -> u64 {
+    let g = Game.new()
+    let st = std.text.trim(std.text.from_utf8_lossy(init_bytes))
+    if std.text.starts_with(st, "duel:") {
+        let rest = st[5u64..st.len()].clone()
+        if rest == "new" {
+            g.net_ui = 1u8
+            g.net_phase = 1u8
+        } else if rest.len() > 0u64 {
+            g.net_ui = 2u8
+            g.net_phase = 1u8
+            g.net_id = rest
+        }
+    }
+    std.hot.box_new(web.IslandHost.new<Game, Msg>(move g))
 }
 
 @export("bw_close")

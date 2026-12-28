@@ -1,0 +1,430 @@
+namespace gn
+
+pub const REQ_DUEL_NEW: u32 = 9u32
+pub const REQ_DUEL_WS: u32 = 10u32
+
+const CMD_WS_OPEN: u8 = 31u8
+const CMD_WS_SEND: u8 = 32u8
+const CMD_WS_CLOSE: u8 = 33u8
+
+pub const HOST_WS_OPEN: u32 = 21u32
+pub const HOST_WS_MSG: u32 = 22u32
+pub const HOST_WS_CLOSE: u32 = 23u32
+
+pub const DUEL_ROUNDS_TO_WIN: u64 = 3u64
+pub const DUEL_STAGE: u32 = 4u32
+pub const NET_RING: u64 = 128u64
+pub const NET_BATCH: u64 = 4u64
+
+pub fn rounds_to_win(g: Game) -> u64 {
+    if g.duel { DUEL_ROUNDS_TO_WIN } else { ROUNDS_TO_WIN }
+}
+
+pub fn you_won_round(g: Game) -> bool {
+    if g.net_role == 2u8 { g.winner == 2u8 } else { g.winner == 1u8 }
+}
+
+pub fn you_won_match(g: Game) -> bool {
+    if g.net_role == 2u8 { g.match_winner == 2u8 } else { g.match_winner == 1u8 }
+}
+
+pub fn opp_name(g: Game) -> str {
+    if g.net_role == 2u8 { g.net_p_name.clone() } else { g.net_o_name.clone() }
+}
+
+pub fn my_rounds(g: Game) -> u64 {
+    if g.net_role == 2u8 { g.wins_o } else { g.wins_p }
+}
+
+pub fn their_rounds(g: Game) -> u64 {
+    if g.net_role == 2u8 { g.wins_p } else { g.wins_o }
+}
+
+pub fn intent_from_byte(b: u8, mirror: bool) -> Intent {
+    let l = (b & 1u8) != 0u8
+    let r = (b & 2u8) != 0u8
+    Intent {
+        left: if mirror { r } else { l },
+        right: if mirror { l } else { r },
+        up: (b & 16u8) != 0u8,
+        down: (b & 4u8) != 0u8,
+        punch: (b & 32u8) != 0u8,
+        kick: (b & 64u8) != 0u8,
+        block: (b & 8u8) != 0u8,
+    }
+}
+
+pub fn duel_p_intent(g: Game) -> Intent {
+    let b = if g.net_role == 1u8 { g.net_my_byte } else { g.net_peer_byte }
+    intent_from_byte(b, false)
+}
+
+pub fn duel_o_intent(g: Game) -> Intent {
+    let b = if g.net_role == 1u8 { g.net_peer_byte } else { g.net_my_byte }
+    intent_from_byte(b, true)
+}
+
+/// Samples the live keyboard/touch state as a player-centric input byte and consumes press edges.
+pub fn live_input_byte(mut g: Game) -> u8 {
+    let b: u8 = 0u8
+    if g.input.left { b |= 1u8 }
+    if g.input.right { b |= 2u8 }
+    if g.input.down { b |= 4u8 }
+    if g.input.block { b |= 8u8 }
+    if g.up_edge { b |= 16u8 }
+    if g.punch_edge { b |= 32u8 }
+    if g.kick_edge { b |= 64u8 }
+    g.up_edge = false
+    g.punch_edge = false
+    g.kick_edge = false
+    b
+}
+
+fn hex_nibble(v: u8) -> u8 {
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+fn hex_val(c: u8) -> u8 {
+    if c >= 48u8 && c <= 57u8 { c - 48u8 }
+    else if c >= 97u8 && c <= 102u8 { c - 87u8 }
+    else if c >= 65u8 && c <= 70u8 { c - 55u8 }
+    else { 255u8 }
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let out = std.text.with_capacity(bytes.len() * 2u64)
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        let hi = hex_nibble(b >> 4u8)
+        let lo = hex_nibble(b & 15u8)
+        if hi < 128u8 { std.text.push_byte(mut out, hi) }
+        if lo < 128u8 { std.text.push_byte(mut out, lo) }
+        i += 1u64
+    }
+    out
+}
+
+fn ring_set(mut v: Vec<u8>, i: u64, x: u8) {
+    let _ = v.set(i, x) catch { NotFound { .. } => {} }
+}
+
+fn ws_send_raw(mut cmds: web.Cmds<Msg>, req: u32, s: str) {
+    web.Cmds.push_host_str(mut cmds, CMD_WS_SEND, req, s)
+}
+
+pub fn ws_open(mut cmds: web.Cmds<Msg>, req: u32, url: str) {
+    web.Cmds.push_host_str(mut cmds, CMD_WS_OPEN, req, url)
+}
+
+pub fn ws_close(mut cmds: web.Cmds<Msg>, req: u32) {
+    web.Cmds.push_host_str(mut cmds, CMD_WS_CLOSE, req, "")
+}
+
+pub fn duel_status(g: Game) -> str {
+    if g.net_err.len() > 0u64 { return g.net_err.clone() }
+    if g.net_phase == 9u8 || g.net_phase == 2u8 { return "CONNECTING..." }
+    if g.net_phase == 3u8 { return "WAITING FOR YOUR RIVAL..." }
+    ""
+}
+
+fn duel_conn_fail(mut g: Game) {
+    g.net_err = "COULD NOT REACH THE DUEL SERVER"
+    g.net_phase = 6u8
+    g.ui_dirty = true
+}
+
+pub fn duel_host_create(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.net_ui != 1u8 || g.net_phase != 1u8 { return }
+    g.name = sanitize_name(g.name)
+    web.Cmds.storage_set(mut cmds, "gn_name", g.name)
+    g.net_my_name = g.name.clone()
+    g.net_phase = 9u8
+    g.net_err = ""
+    g.ui_dirty = true
+    let body = "{\"name\":\"${g.name}\"}"
+    web.Cmds.fetch_req(mut cmds, REQ_DUEL_NEW, "POST", "/api/duel/new", body)
+}
+
+pub fn on_duel_new_reply(mut g: Game, mut cmds: web.Cmds<Msg>, reply: web.FetchReply) {
+    if g.net_ui != 1u8 || g.net_phase != 9u8 { return }
+    if reply.status != 200u32 { duel_conn_fail(mut g); return }
+    let cols = split_by(std.text.trim(reply.body), 32u8)
+    if cols.len() < 3u64 || cols[0] != "ok" { duel_conn_fail(mut g); return }
+    g.net_id = cols[1].clone()
+    g.net_link = "${cols[2]}/duel/${g.net_id}"
+    g.net_role = 1u8
+    g.net_phase = 2u8
+    g.ui_dirty = true
+    ws_open(mut cmds, REQ_DUEL_WS, "/api/duel/ws?id=${g.net_id}&role=p")
+}
+
+pub fn duel_guest_join(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.net_ui != 2u8 || g.net_phase != 1u8 { return }
+    if g.net_id.len() == 0u64 { return }
+    g.name = sanitize_name(g.name)
+    web.Cmds.storage_set(mut cmds, "gn_name", g.name)
+    g.net_my_name = g.name.clone()
+    g.net_role = 2u8
+    g.net_phase = 2u8
+    g.net_err = ""
+    g.ui_dirty = true
+    ws_open(mut cmds, REQ_DUEL_WS, "/api/duel/ws?id=${g.net_id}&role=o")
+}
+
+pub fn on_duel_ws(mut g: Game, mut cmds: web.Cmds<Msg>, kind: u32, req: u32, payload: str) {
+    if req != REQ_DUEL_WS { return }
+    if kind == HOST_WS_OPEN {
+        g.net_phase = 3u8
+        g.ui_dirty = true
+        ws_send_raw(mut cmds, REQ_DUEL_WS, "hi ${g.net_my_name}")
+        g.net_ping_left = 3u32
+        g.net_ping_sent = g.net_clock
+        ws_send_raw(mut cmds, REQ_DUEL_WS, "ping ${g.net_clock.to_u32()}")
+        return
+    }
+    if kind == HOST_WS_MSG {
+        duel_on_msg(mut g, mut cmds, payload)
+        return
+    }
+    if g.net_phase == 4u8 {
+        duel_lost(mut g)
+    } else if g.net_phase == 2u8 || g.net_phase == 3u8 || g.net_phase == 9u8 {
+        duel_conn_fail(mut g)
+    }
+}
+
+fn duel_on_msg(mut g: Game, mut cmds: web.Cmds<Msg>, msg: str) {
+    if msg.len() == 0u64 { return }
+    if std.text.starts_with(msg, "go ") {
+        let rest = msg[3u64..msg.len()].clone()
+        let cols = split_by(rest, 124u8)
+        if cols.len() < 3u64 { return }
+        let seed = std.num.parse_u64(cols[0]) ?? 0u64
+        duel_start_match(mut g, mut cmds, seed, cols[1].clone(), cols[2].clone())
+        return
+    }
+    if std.text.starts_with(msg, "in ") {
+        duel_receive_in(mut g, msg)
+        return
+    }
+    if std.text.starts_with(msg, "pong ") {
+        let parts = split_by(msg, 32u8)
+        if parts.len() >= 2u64 {
+            let sent = (std.num.parse_u32(parts[1]) ?? 0u32).to_f32()
+            let r = g.net_clock - sent
+            if r > 0.0 && r < 60000.0 && r < g.net_rtt { g.net_rtt = r }
+        }
+        if g.net_ping_left > 0u32 && g.net_phase != 4u8 {
+            g.net_ping_left -= 1u32
+            g.net_ping_sent = g.net_clock
+            ws_send_raw(mut cmds, REQ_DUEL_WS, "ping ${g.net_clock.to_u32()}")
+        }
+        return
+    }
+    if msg == "peer-left" {
+        if g.net_phase == 4u8 {
+            duel_lost(mut g)
+        } else if g.net_phase == 3u8 {
+            g.net_err = "YOUR RIVAL LEFT"
+            g.net_phase = 6u8
+            g.ui_dirty = true
+        }
+        return
+    }
+    if msg == "gone" {
+        g.net_err = "THIS DUEL HAS ENDED"
+        g.net_phase = 6u8
+        g.ui_dirty = true
+        return
+    }
+}
+
+fn duel_receive_in(mut g: Game, msg: str) {
+    let parts = split_by(msg, 32u8)
+    if parts.len() < 3u64 { return }
+    let tick0 = std.num.parse_u64(parts[1]) ?? 0u64
+    let hx = parts[2].clone()
+    let n = hx.len() / 2u64
+    let i = 0u64
+    while i < n {
+        let hi = hex_val(std.text.byte(hx, i * 2u64))
+        let lo = hex_val(std.text.byte(hx, i * 2u64 + 1u64))
+        if hi > 15u8 || lo > 15u8 { break }
+        let b = (hi << 4u8) | lo
+        let t = tick0 + i
+        if t == g.net_remote_next {
+            ring_set(mut g.net_remote, t % NET_RING, b)
+            g.net_remote_next = t + 1u64
+        } else if t > g.net_remote_next {
+            break
+        }
+        i += 1u64
+    }
+}
+
+pub fn duel_begin_bout(mut g: Game) {
+    g.wins_p = 0u64
+    g.wins_o = 0u64
+    g.round = 0u64
+    g.stage = DUEL_STAGE
+    g.p.scale = 1.0
+    g.p.speed_scale = 1.0
+    g.o.scale = 1.0
+    g.o.speed_scale = 1.0
+    start_round(mut g)
+    g.phase = Phase.Intro
+    g.phase_t = 2100.0
+    g.winner = 0u8
+    g.match_winner = 0u8
+    g.run_over = false
+    g.run_cleared = false
+}
+
+fn net_push_local(mut g: Game, mut cmds: web.Cmds<Msg>, b: u8) {
+    let t = g.net_gen_next
+    ring_set(mut g.net_local, t % NET_RING, b)
+    g.net_send_buf.push(b)
+    g.net_gen_next = t + 1u64
+    if g.net_send_buf.len() >= NET_BATCH {
+        net_flush(mut g, mut cmds)
+    }
+}
+
+pub fn net_flush(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    let n = g.net_send_buf.len()
+    if n == 0u64 { return }
+    let hx = hex_encode(g.net_send_buf.view_of())
+    ws_send_raw(mut cmds, REQ_DUEL_WS, "in ${g.net_send_tick} ${hx}")
+    g.net_send_tick += n
+    g.net_send_buf.clear()
+}
+
+fn net_gen_for(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    let target = g.net_tick + g.net_delay
+    while g.net_gen_next < target {
+        net_push_local(mut g, mut cmds, g.net_last_byte)
+    }
+    let b = live_input_byte(mut g)
+    g.net_last_byte = b
+    net_push_local(mut g, mut cmds, b)
+}
+
+pub fn duel_start_match(mut g: Game, mut cmds: web.Cmds<Msg>, seed: u64, pname: str, oname: str) {
+    g.duel = true
+    g.net_seed = seed
+    g.net_p_name = pname.clone()
+    g.net_o_name = oname.clone()
+    g.rng = Rng.new(seed)
+    g.net_tick = 0u64
+    g.net_gen_next = 0u64
+    g.net_remote_next = 0u64
+    g.net_last_byte = 0u8
+    g.net_my_byte = 0u8
+    g.net_peer_byte = 0u8
+    g.net_accum = 0.0
+    g.net_wait = 0u32
+    g.net_send_buf.clear()
+    g.net_send_tick = 0u64
+    g.net_local = std.Vec.filled(NET_RING, 0u8)
+    g.net_remote = std.Vec.filled(NET_RING, 0u8)
+    let rt = (g.net_rtt / 8.333334).to_u64() + 1u64
+    let d = rt + NET_BATCH + 6u64
+    g.net_delay = if d < 12u64 { 12u64 } else if d > 40u64 { 40u64 } else { d }
+    g.net_phase = 4u8
+    g.net_ui = 0u8
+    g.ui_dirty = true
+    g.recording = false
+    g.rec.clear()
+    g.run_score = 0u64
+    g.final_score = 0u64
+    g.qualified = false
+    g.online = false
+    g.have_challenge = false
+    g.cid = ""
+    duel_begin_bout(mut g)
+    while g.net_gen_next < g.net_delay {
+        net_push_local(mut g, mut cmds, 0u8)
+    }
+    net_flush(mut g, mut cmds)
+}
+
+pub fn duel_net_frame(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
+    if g.net_phase != 4u8 { return }
+    let clamped = if dt > 60.0 { 60.0 } else if dt < 0.0 { 0.0 } else { dt }
+    g.net_accum += clamped
+    if g.net_accum > 100.0 { g.net_accum = 100.0 }
+    let guard = 0u32
+    let advanced = false
+    while g.net_accum >= SIM_STEP && guard < 8u32 && g.net_phase == 4u8 {
+        if g.net_tick >= g.net_remote_next { break }
+        net_gen_for(mut g, mut cmds)
+        g.net_my_byte = g.net_local[g.net_tick % NET_RING]
+        g.net_peer_byte = g.net_remote[g.net_tick % NET_RING]
+        tick(mut g, SIM_STEP, mut cmds)
+        g.net_tick += 1u64
+        g.net_accum -= SIM_STEP
+        guard += 1u32
+        advanced = true
+    }
+    if advanced {
+        g.net_wait = 0u32
+    } else {
+        g.net_wait += 1u32
+        if g.net_send_buf.len() > 0u64 {
+            net_flush(mut g, mut cmds)
+        }
+        if g.net_wait > 600u32 {
+            duel_lost(mut g)
+        }
+    }
+}
+
+pub fn duel_end_match(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    let won = you_won_match(g)
+    g.phase = if won { Phase.Victory } else { Phase.Defeat }
+    g.phase_t = 0.0
+    g.run_over = true
+    g.net_phase = 5u8
+    g.net_accum = 0.0
+    net_flush(mut g, mut cmds)
+    ws_send_raw(mut cmds, REQ_DUEL_WS, "done")
+    sfx_play(mut g, if won { SND_WIN } else { SND_LOSE }, 0.8, 1.0, 0.0)
+}
+
+pub fn duel_lost(mut g: Game) {
+    if g.net_phase != 4u8 { return }
+    g.net_phase = 6u8
+    g.net_wait = 0u32
+}
+
+pub fn duel_close_all(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    if g.net_phase != 0u8 || g.net_role != 0u8 {
+        ws_close(mut cmds, REQ_DUEL_WS)
+    }
+    g.duel = false
+    g.net_role = 0u8
+    g.net_phase = 0u8
+    g.net_ui = 0u8
+    g.net_id = ""
+    g.net_link = ""
+    g.net_err = ""
+    g.net_p_name = ""
+    g.net_o_name = ""
+    g.net_my_name = ""
+    g.net_seed = 0u64
+    g.net_tick = 0u64
+    g.net_gen_next = 0u64
+    g.net_remote_next = 0u64
+    g.net_send_buf.clear()
+    g.net_send_tick = 0u64
+    g.net_last_byte = 0u8
+    g.net_my_byte = 0u8
+    g.net_peer_byte = 0u8
+    g.net_accum = 0.0
+    g.net_wait = 0u32
+    g.net_ping_left = 0u32
+    g.net_copied = false
+    g.net_local.clear()
+    g.net_remote.clear()
+}

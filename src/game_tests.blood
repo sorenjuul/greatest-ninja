@@ -516,4 +516,133 @@ test "names and scores format" {
     assert sanitize_name("   ") == "NINJA"
     assert sanitize_name("abcdefghijklmnop") == "ABCDEFGHIJKL"
     assert sanitize_name("k.o_1-2") == "K.O_1-2"
+    assert sanitize_name("æble øl ål") == "ÆBLE ØL ÅL"
+    assert sanitize_name("søren") == "SØREN"
+    assert sanitize_name("æøå ÆØÅ") == "ÆØÅ ÆØÅ"
+    assert sanitize_name("émile") == "ÉMILE"
+    assert sanitize_name("æøå|æøå") == "ÆØÅÆØÅ"
+    let parts = split_by("SØREN|1200|1|0", 124u8)
+    assert parts.len() == 4u64
+    assert parts[0] == "SØREN"
+    assert parts[1] == "1200"
+    let g = Game.new()
+    parse_top(mut g, "count 2\ncutoff 0\nSØREN|5000|3|0\nÅSE|900|0|0\n")
+    assert g.top_name == "SØREN"
+    assert g.top_score == 5000u64
+}
+
+test "a knocked-down fighter is drawn in their own outfit" {
+    let g = Game.new()
+    let c = web.Canvas2d.new()
+    let f = Fighter { x: 400.0, y: 0.0, facing: 1.0, action: Action.Down, down_t: 400.0, mv: Move.None }
+    g.rank = 2u64
+    let boxer = opponent_look(g)
+    assert boxer.top == Top.Bare && boxer.legs == Legs.Shorts && boxer.hands == Hands.Gloves
+    assert lying_torso_color(boxer) == boxer.skin
+    g.rank = 0u64
+    let kenji = opponent_look(g)
+    assert lying_torso_color(kenji) == kenji.gi
+    for r in 0..LADDER_LEN {
+        g.rank = r
+        draw_fighter(mut c, f, opponent_look(g), 0.0)
+    }
+    draw_fighter(mut c, f, player_look(g), 0.0)
+    assert c.to_vec().len() > 1000u64
+}
+
+test "duel rules: best of five, no score and mirrored inputs" {
+    let g = Game.new()
+    assert rounds_to_win(g) == 2u64
+    g.duel = true
+    g.net_role = 1u8
+    assert rounds_to_win(g) == 3u64
+    g.winner = 1u8
+    assert you_won_round(g)
+    g.net_role = 2u8
+    assert !you_won_round(g)
+    g.winner = 2u8
+    assert you_won_round(g)
+    let i1 = intent_from_byte(2u8 | 32u8, false)
+    assert i1.right && !i1.left && i1.punch && !i1.block
+    let i2 = intent_from_byte(2u8 | 32u8, true)
+    assert i2.left && !i2.right && i2.punch
+    let i3 = intent_from_byte(1u8 | 4u8 | 8u8, false)
+    assert i3.left && i3.down && i3.block && !i3.right
+    g.up_edge = true
+    g.punch_edge = true
+    g.input.right = true
+    let b = live_input_byte(mut g)
+    assert b == (2u8 | 16u8 | 32u8)
+    assert !g.up_edge && !g.punch_edge
+}
+
+test "a duel match runs to three rounds and keeps no score" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.duel = true
+    g.net_role = 1u8
+    g.net_phase = 4u8
+    duel_begin_bout(mut g)
+    advance(mut g, mut cmds, 3600.0)
+    assert g.phase == Phase.Fight
+    g.p.x = 330.0
+    g.o.x = 400.0
+    g.p.action = Action.Attack
+    g.p.mv = Move.PunchHigh
+    g.p.move_t = 100.0
+    g.o.action = Action.Idle
+    resolve_hits(mut g)
+    assert g.score_p == 2u32
+    assert g.run_score == 0u64
+    g.hitstop_t = 0.0
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.run_score == 0u64
+    advance(mut g, mut cmds, 2400.0)
+    advance(mut g, mut cmds, 1300.0)
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    advance(mut g, mut cmds, 2400.0)
+    advance(mut g, mut cmds, 1300.0)
+    assert g.wins_p == 2u64
+    assert g.phase == Phase.Fight
+    g.score_p = ROUND_POINTS
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.RoundEnd
+    assert g.wins_p == 3u64
+    advance(mut g, mut cmds, 2400.0)
+    assert g.phase == Phase.MatchEnd
+    advance(mut g, mut cmds, 2600.0)
+    assert g.phase == Phase.Victory
+    assert g.run_over
+    assert g.net_phase == 5u8
+    assert you_won_match(g)
+    assert g.run_score == 0u64
+}
+
+test "duel inputs travel as hex messages and mirror cleanly" {
+    let g = Game.new()
+    let cmds = web.Cmds.new<Msg>()
+    g.headless = true
+    g.net_role = 1u8
+    g.net_rtt = 20.0
+    duel_start_match(mut g, mut cmds, 0x1122334455667788u64, "SØREN", "KIM")
+    assert g.duel
+    assert g.phase == Phase.Intro
+    assert g.net_delay >= 12u64 && g.net_delay <= 40u64
+    assert g.net_gen_next == g.net_delay
+    assert cmds.host.len() >= 1u64
+    assert g.net_remote_next == 0u64
+    duel_on_msg(mut g, mut cmds, "in 0 0241")
+    assert g.net_remote_next == 2u64
+    assert g.net_remote[0u64] == 2u8
+    assert g.net_remote[1u64] == 65u8
+    duel_on_msg(mut g, mut cmds, "in 2 80")
+    assert g.net_remote_next == 3u64
+    assert g.net_remote[2u64] == 128u8
+    assert hex_encode([0u8, 15u8, 240u8, 171u8]) == "000ff0ab"
+    assert you_won_match(Game.new()) == false
 }

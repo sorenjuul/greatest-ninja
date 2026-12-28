@@ -132,6 +132,35 @@ pub struct Game {
     pub want_submit: bool
     pub want_skip: bool
     pub fx_rng: Rng
+    pub duel: bool
+    pub net_role: u8
+    pub net_phase: u8
+    pub net_ui: u8
+    pub net_id: str
+    pub net_link: str
+    pub net_err: str
+    pub net_p_name: str
+    pub net_o_name: str
+    pub net_my_name: str
+    pub net_seed: u64
+    pub net_tick: u64
+    pub net_delay: u64
+    pub net_gen_next: u64
+    pub net_local: Vec<u8>
+    pub net_remote: Vec<u8>
+    pub net_remote_next: u64
+    pub net_send_buf: Vec<u8>
+    pub net_send_tick: u64
+    pub net_last_byte: u8
+    pub net_my_byte: u8
+    pub net_peer_byte: u8
+    pub net_accum: f32
+    pub net_wait: u32
+    pub net_clock: f32
+    pub net_ping_left: u32
+    pub net_ping_sent: f32
+    pub net_rtt: f32
+    pub net_copied: bool
 }
 
 pub fn Game.new() -> Game {
@@ -207,6 +236,35 @@ pub fn Game.new() -> Game {
         want_submit: false,
         want_skip: false,
         fx_rng: Rng.new(0x9e3779b97f4a7c15u64),
+        duel: false,
+        net_role: 0u8,
+        net_phase: 0u8,
+        net_ui: 0u8,
+        net_id: "",
+        net_link: "",
+        net_err: "",
+        net_p_name: "",
+        net_o_name: "",
+        net_my_name: "",
+        net_seed: 0u64,
+        net_tick: 0u64,
+        net_delay: 16u64,
+        net_gen_next: 0u64,
+        net_local: [],
+        net_remote: [],
+        net_remote_next: 0u64,
+        net_send_buf: [],
+        net_send_tick: 0u64,
+        net_last_byte: 0u8,
+        net_my_byte: 0u8,
+        net_peer_byte: 0u8,
+        net_accum: 0.0,
+        net_wait: 0u32,
+        net_clock: 0.0,
+        net_ping_left: 0u32,
+        net_ping_sent: 0.0,
+        net_rtt: 40.0,
+        net_copied: false,
     }
 }
 
@@ -351,7 +409,9 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             step_fighter(mut g.o, intent_none(), dt)
             if g.confirm_edge {
                 g.confirm_edge = false
-                if g.headless || g.have_challenge || g.offline {
+                if g.net_ui != 0u8 {
+                    // duel lobby is driven by its DOM buttons
+                } else if g.headless || g.have_challenge || g.offline {
                     g.rank = 0u64
                     begin_run(mut g)
                     music_stop(mut g, 0.1)
@@ -390,8 +450,8 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             if g.hitstop_t > 0.0 {
                 g.hitstop_t -= dt
             } else {
-                let pi = player_intent(g)
-                let oi = ai_step(mut g, dt)
+                let pi = if g.duel { duel_p_intent(g) } else { player_intent(g) }
+                let oi = if g.duel { duel_o_intent(g) } else { ai_step(mut g, dt) }
                 step_fighter(mut g.p, pi, dt)
                 step_fighter(mut g.o, oi, dt)
                 separate_fighters(mut g)
@@ -407,8 +467,9 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
             step_fighter(mut g.o, intent_none(), dt)
             separate_fighters(mut g)
             if g.phase_t <= 0.0 {
-                if g.wins_p >= ROUNDS_TO_WIN || g.wins_o >= ROUNDS_TO_WIN {
-                    g.match_winner = if g.wins_p >= ROUNDS_TO_WIN { 1u8 } else { 2u8 }
+                let rtw = rounds_to_win(g)
+                if g.wins_p >= rtw || g.wins_o >= rtw {
+                    g.match_winner = if g.wins_p >= rtw { 1u8 } else { 2u8 }
                     g.phase = Phase.MatchEnd
                     g.phase_t = 2300.0
                     if g.match_winner == 1u8 {
@@ -425,7 +486,9 @@ fn tick(mut g: Game, dt: f32, mut cmds: web.Cmds<Msg>) {
         .MatchEnd => {
             g.phase_t -= dt
             if g.phase_t <= 0.0 {
-                if g.match_winner == 1u8 {
+                if g.duel {
+                    duel_end_match(mut g, mut cmds)
+                } else if g.match_winner == 1u8 {
                     g.bout_bonus = SCORE_BOUT_BASE + SCORE_BOUT_STEP * (g.rank + 1u64) + (if g.wins_o == 0u64 { SCORE_SWEEP } else { 0u64 })
                     g.run_score += g.bout_bonus
                     g.rank += 1u64
@@ -566,6 +629,7 @@ fn spawn_dust(mut g: Game, x: f32, count: u32) {
 
 priv fn score_hit(mut g: Game, pts: u32, counter: bool, knock: bool) -> u32 {
     g.combo += 1u32
+    if g.duel { return 0u32 }
     let step = if g.combo > 1u32 { g.combo - 1u32 } else { 0u32 }
     let capped = if step > COMBO_BONUS_CAP { COMBO_BONUS_CAP } else { step }
     let gain = SCORE_HIT_POINT * pts.to_u64() + SCORE_COMBO_STEP * capped.to_u64()
@@ -585,8 +649,12 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
         if attacker_is_player {
             g.o.x += dir * 14.0
             g.p.x -= dir * 5.0
-            g.run_score += SCORE_BLOCK
-            add_popup_score(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8, SCORE_BLOCK.to_u32(), 0u32)
+            if g.duel {
+                add_popup(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8)
+            } else {
+                g.run_score += SCORE_BLOCK
+                add_popup_score(mut g, contact_x, GROUND_Y - 158.0 - contact_y, 3u8, SCORE_BLOCK.to_u32(), 0u32)
+            }
         } else {
             g.p.x += dir * 14.0
             g.o.x -= dir * 5.0
@@ -630,7 +698,7 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
             g.p.blocking = false
         }
         add_popup(mut g, contact_x + dir * 12.0, GROUND_Y - 150.0 - contact_y, 4u8)
-        if attacker_is_player {
+        if attacker_is_player && !g.duel {
             add_popup_score(mut g, contact_x + dir * 12.0, GROUND_Y - 188.0 - contact_y, 5u8, gain, g.combo)
         }
         spawn_sparks(mut g, contact_x, GROUND_Y - 44.0 - contact_y, 14u32, 0u8)
@@ -656,7 +724,7 @@ fn apply_hit(mut g: Game, attacker_is_player: bool, res: HitResult, mv: Move) {
             g.p.crouching = false
             g.p.blocking = false
         }
-        if attacker_is_player {
+        if attacker_is_player && !g.duel {
             add_popup_score(mut g, contact_x + dir * 10.0, GROUND_Y - 162.0 - contact_y, 5u8, gain, g.combo)
         } else {
             let pk: u8 = if pts >= 2u32 { 2u8 } else { 1u8 }
@@ -679,9 +747,11 @@ fn end_round(mut g: Game) {
     g.winner = if g.score_p >= ROUND_POINTS { 1u8 } else { 2u8 }
     if g.winner == 1u8 {
         g.wins_p += 1u64
-        let margin = (ROUND_POINTS - g.score_o).to_u64()
-        g.round_bonus = SCORE_ROUND_WIN + SCORE_MARGIN * margin
-        g.run_score += g.round_bonus
+        if !g.duel {
+            let margin = (ROUND_POINTS - g.score_o).to_u64()
+            g.round_bonus = SCORE_ROUND_WIN + SCORE_MARGIN * margin
+            g.run_score += g.round_bonus
+        }
         g.p.action = Action.Victory
         g.p.mv = Move.None
         g.p.crouching = false
@@ -864,6 +934,7 @@ pub fn input_key(mut g: Game, code: str, down: bool) {
 
 pub fn game_key_down(mut g: Game, ke: web.KeyEvent) {
     start_audio(mut g)
+    if g.net_ui != 0u8 { return }
     if g.phase == Phase.NameEntry {
         if ke.repeat { return }
         if ke.code == "Enter" || ke.code == "NumpadEnter" { g.want_submit = true }

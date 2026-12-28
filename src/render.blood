@@ -120,7 +120,8 @@ pub fn render_frame(g: Game, mut cmds: web.Cmds<Msg>) {
     draw_stage(mut c, g.stage, g.time)
     draw_shadows(mut c, g)
     draw_fighter(mut c, g.p, player_look(g), g.time)
-    draw_fighter(mut c, g.o, opponent_look(g), g.time)
+    let ol = if g.duel { duel_o_look() } else { opponent_look(g) }
+    draw_fighter(mut c, g.o, ol, g.time)
     draw_fx(mut c, g)
     c.restore()
 
@@ -128,6 +129,11 @@ pub fn render_frame(g: Game, mut cmds: web.Cmds<Msg>) {
         draw_hud(mut c, g)
     }
     draw_phase_overlay(mut c, g)
+    draw_net_lost(mut c, g)
+    if g.net_ui != 0u8 {
+        c.fill_style("rgba(6,5,12,0.76)")
+        c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+    }
     draw_vignette(mut c)
     c.restore()
     cmds.canvas2d_owned("#game", c.to_vec())
@@ -656,6 +662,24 @@ pub fn opponent_look(g: Game) -> Look {
     }
 }
 
+pub fn duel_o_look() -> Look {
+    Look {
+        gi: "#3d2432",
+        gi_dark: "#241420",
+        skin: "#d9a273",
+        sash: "#f2c14e",
+        rim: "rgba(255,170,120,0.55)",
+        glove: "#d9a273",
+        hair: "#15141c",
+        size: 1.0,
+        head: Head.Hood,
+        top: Top.Gi,
+        hands: Hands.Bare,
+        legs: Legs.Pants,
+        band: false,
+    }
+}
+
 fn draw_shadows(mut c: web.Canvas2d, g: Game) {
     let rx1 = (38.0 - g.p.y * 0.10) * g.p.scale
     let rx2 = (40.0 - g.o.y * 0.10) * g.o.scale
@@ -663,13 +687,28 @@ fn draw_shadows(mut c: web.Canvas2d, g: Game) {
     if rx2 > 8.0 { oval(mut c, g.o.x, GROUND_Y + 6.0, rx2, 8.0, "rgba(0,0,0,0.35)") }
 }
 
-fn draw_ninja_lying(mut c: web.Canvas2d, gi: str, gi_dark: str, sash: str, skin: str) {
+/// A knocked-down bare-chested fighter shows skin, everyone else their gi.
+pub fn lying_torso_color(look: Look) -> str {
+    if look.top == Top.Bare { look.skin.clone() } else { look.gi.clone() }
+}
+
+fn draw_ninja_lying(mut c: web.Canvas2d, look: Look) {
     c.translate(0.0, -6.0)
-    limb(mut c, -8.0, -18.0, 34.0, -14.0, 0.0, 13.0, gi_dark)
-    limb(mut c, -6.0, -22.0, 30.0, -30.0, 0.0, 13.0, gi)
-    rrect(mut c, 28.0, -34.0, 18.0, 10.0, 4.0, gi)
-    rrect(mut c, 32.0, -18.0, 18.0, 10.0, 4.0, gi_dark)
-    c.fill_style(gi)
+    let bare = look.top == Top.Bare
+    if look.legs == Legs.Shorts {
+        limb(mut c, -6.0, -22.0, 12.0, -24.0, 0.0, 14.0, look.gi)
+        limb(mut c, 12.0, -24.0, 30.0, -30.0, 0.0, 10.0, look.skin)
+        rrect(mut c, 26.0, -35.0, 17.0, 10.0, 4.0, look.skin)
+        limb(mut c, -8.0, -18.0, 14.0, -14.0, 0.0, 14.0, look.gi_dark)
+        limb(mut c, 14.0, -14.0, 34.0, -12.0, 0.0, 10.0, look.skin)
+        rrect(mut c, 30.0, -17.0, 17.0, 10.0, 4.0, look.skin)
+    } else {
+        limb(mut c, -8.0, -18.0, 34.0, -14.0, 0.0, 13.0, look.gi_dark)
+        limb(mut c, -6.0, -22.0, 30.0, -30.0, 0.0, 13.0, look.gi)
+        rrect(mut c, 28.0, -34.0, 18.0, 10.0, 4.0, look.gi)
+        rrect(mut c, 32.0, -18.0, 18.0, 10.0, 4.0, look.gi_dark)
+    }
+    c.fill_style(lying_torso_color(look))
     c.begin_path()
     c.move_to(-46.0, -10.0)
     c.line_to(-44.0, -36.0)
@@ -677,15 +716,93 @@ fn draw_ninja_lying(mut c: web.Canvas2d, gi: str, gi_dark: str, sash: str, skin:
     c.line_to(-2.0, -12.0)
     c.close_path()
     c.fill()
-    rrect(mut c, -14.0, -40.0, 9.0, 30.0, 3.0, sash)
-    disc(mut c, -64.0, -24.0, 18.0, gi_dark)
-    disc(mut c, -64.0, -24.0, 16.0, gi)
-    rrect(mut c, -62.0, -28.0, 8.0, 15.0, 4.0, skin)
-    rrect(mut c, -82.0, -16.0, 5.0, 34.0, 2.0, sash)
-    limb(mut c, -42.0, -32.0, -18.0, -58.0, -6.0, 10.0, gi)
-    disc(mut c, -18.0, -58.0, 6.0, skin)
-    limb(mut c, -44.0, -30.0, -76.0, -48.0, 4.0, 10.0, gi_dark)
-    disc(mut c, -76.0, -48.0, 5.5, skin)
+    c.fill_style(if bare { "rgba(0,0,0,0.16)" } else { look.gi_dark })
+    c.begin_path()
+    c.move_to(-46.0, -10.0)
+    c.line_to(-44.0, -36.0)
+    c.line_to(-34.0, -37.0)
+    c.line_to(-36.0, -11.0)
+    c.close_path()
+    c.fill()
+    if bare {
+        c.stroke_style("rgba(0,0,0,0.20)")
+        c.line_width(2.0)
+        c.line_cap(1u8)
+        c.begin_path()
+        c.move_to(-24.0, -32.0)
+        c.line_to(-24.0, -18.0)
+        c.stroke()
+    } else {
+        c.fill_style(look.skin)
+        c.begin_path()
+        c.move_to(-48.0, -30.0)
+        c.line_to(-32.0, -34.0)
+        c.line_to(-34.0, -24.0)
+        c.close_path()
+        c.fill()
+    }
+    rrect(mut c, -14.0, -40.0, 9.0, 30.0, 3.0, look.sash)
+    if look.head == Head.Hood {
+        disc(mut c, -64.0, -24.0, 18.0, look.gi_dark)
+        disc(mut c, -64.0, -24.0, 16.0, look.gi)
+        rrect(mut c, -62.0, -28.0, 8.0, 15.0, 4.0, look.skin)
+        disc(mut c, -56.0, -25.0, 1.6, "#1a1420")
+        disc(mut c, -56.0, -17.0, 1.6, "#1a1420")
+        rrect(mut c, -78.0, -40.0, 6.0, 32.0, 2.0, look.sash)
+    } else {
+        if look.head == Head.Beard {
+            disc(mut c, -62.0, -22.0, 18.0, look.hair)
+            disc(mut c, -66.0, -24.0, 15.0, look.skin)
+        } else {
+            disc(mut c, -64.0, -24.0, 16.0, look.skin)
+        }
+        if look.head == Head.Hair || look.head == Head.Bun || look.head == Head.Wrap {
+            c.fill_style(look.hair)
+            c.begin_path()
+            c.arc(-65.0, -24.0, 15.2, 1.5708, 4.7124, false)
+            c.close_path()
+            c.fill()
+        } else if look.head == Head.Bald {
+            oval(mut c, -70.0, -32.0, 4.0, 2.0, "rgba(255,255,255,0.22)")
+        }
+        disc(mut c, -58.0, -28.0, 1.8, "#1a1420")
+        disc(mut c, -58.0, -20.0, 1.8, "#1a1420")
+        if look.head == Head.Beard {
+            c.fill_style(look.hair)
+            c.begin_path()
+            c.move_to(-54.0, -38.0)
+            c.line_to(-48.0, -18.0)
+            c.line_to(-38.0, -8.0)
+            c.line_to(-46.0, -34.0)
+            c.close_path()
+            c.fill()
+        }
+        if look.head == Head.Bun {
+            disc(mut c, -74.0, -40.0, 6.0, look.hair)
+            rrect(mut c, -78.0, -38.0, 3.0, 7.0, 1.5, look.sash)
+        }
+        if look.head == Head.Wrap || look.band {
+            rrect(mut c, -78.0, -40.0, 6.0, 32.0, 2.0, look.sash)
+        }
+    }
+    if bare {
+        limb(mut c, -44.0, -30.0, -76.0, -48.0, 4.0, 10.0, look.skin)
+        draw_hand(mut c, look, -76.0, -48.0)
+        limb(mut c, -42.0, -32.0, -18.0, -58.0, -6.0, 10.0, look.skin)
+        draw_hand(mut c, look, -18.0, -58.0)
+    } else if look.top == Top.Jitsu {
+        limb(mut c, -44.0, -30.0, -60.0, -39.0, 4.0, 12.0, look.gi_dark)
+        limb(mut c, -60.0, -39.0, -76.0, -48.0, 4.0, 9.0, look.skin)
+        draw_hand(mut c, look, -76.0, -48.0)
+        limb(mut c, -42.0, -32.0, -30.0, -45.0, -6.0, 12.0, look.gi)
+        limb(mut c, -30.0, -45.0, -18.0, -58.0, -6.0, 9.0, look.skin)
+        draw_hand(mut c, look, -18.0, -58.0)
+    } else {
+        limb(mut c, -44.0, -30.0, -76.0, -48.0, 4.0, 10.0, look.gi_dark)
+        draw_hand(mut c, look, -76.0, -48.0)
+        limb(mut c, -42.0, -32.0, -18.0, -58.0, -6.0, 10.0, look.gi)
+        draw_hand(mut c, look, -18.0, -58.0)
+    }
 }
 
 fn draw_hand(mut c: web.Canvas2d, look: Look, x: f32, y: f32) {
@@ -1084,7 +1201,7 @@ fn draw_fighter(mut c: web.Canvas2d, f: Fighter, look: Look, t: f32) {
         _ => {}
     }
     if lying {
-        draw_ninja_lying(mut c, look.gi, look.gi_dark, look.sash, look.skin)
+        draw_ninja_lying(mut c, look)
         c.restore()
         return
     }
@@ -1166,8 +1283,10 @@ fn draw_hud(mut c: web.Canvas2d, g: Game) {
     c.linear_grad_fill(0.0, 0.0, 0.0, 98.0, "rgba(8,6,16,0.78)", "rgba(8,6,16,0.0)")
     c.fill_rect(0.0, 0.0, STAGE_W, 98.0)
     let rd = rank_def(g.rank)
-    text(mut c, "NINJA", 28.0, 26.0, 12u32, "#f6efe0", 0u8)
-    text(mut c, rd.opponent, STAGE_W - 28.0, 26.0, 12u32, "#f6efe0", 2u8)
+    let left_name = if g.duel { g.net_p_name.clone() } else { "NINJA" }
+    let right_name = if g.duel { g.net_o_name.clone() } else { rd.opponent.clone() }
+    text(mut c, left_name, 28.0, 26.0, 12u32, "#f6efe0", 0u8)
+    text(mut c, right_name, STAGE_W - 28.0, 26.0, 12u32, "#f6efe0", 2u8)
     let i = 0u32
     while i < ROUND_POINTS {
         let px = 28.0 + 21.0 * i.to_f32()
@@ -1184,18 +1303,27 @@ fn draw_hud(mut c: web.Canvas2d, g: Game) {
         }
         i += 1u32
     }
+    let rtw = rounds_to_win(g)
     let r = 0u64
-    while r < ROUNDS_TO_WIN {
+    while r < rtw {
         disc(mut c, 28.0 + 22.0 * r.to_f32(), 68.0, 6.0, if r < g.wins_p { "#ffd24a" } else { "rgba(255,255,255,0.18)" })
         disc(mut c, STAGE_W - 28.0 - 22.0 * r.to_f32(), 68.0, 6.0, if r < g.wins_o { "#ff7a55" } else { "rgba(255,255,255,0.18)" })
         r += 1u64
     }
-    text(mut c, rd.dan, STAGE_W * 0.5, 26.0, 11u32, "#f2c14e", 1u8)
-    rrect(mut c, STAGE_W * 0.5 - 26.0, 36.0, 52.0, 10.0, 4.0, "rgba(0,0,0,0.5)")
-    rrect(mut c, STAGE_W * 0.5 - 24.0, 38.0, 48.0, 6.0, 2.0, belt_color(g.rank))
-    text_outlined(mut c, "SCORE ${fmt_score(g.run_score)}", STAGE_W * 0.5, 66.0, 10u32, "#ffe9a8", 1u8, "#120c18")
-    if g.phase == Phase.Fight || g.phase == Phase.Ready || g.phase == Phase.Intro {
-        text_outlined(mut c, "ROUND ${g.round + 1u64}", STAGE_W * 0.5, 82.0, 8u32, "#f4f1e8", 1u8, "#120c18")
+    if g.duel {
+        text(mut c, "DUEL", STAGE_W * 0.5, 26.0, 11u32, "#f2c14e", 1u8)
+        text(mut c, "BEST OF 5 - FIRST TO 3", STAGE_W * 0.5, 44.0, 7u32, "rgba(246,239,224,0.75)", 1u8)
+        if g.phase == Phase.Fight || g.phase == Phase.Ready || g.phase == Phase.Intro {
+            text_outlined(mut c, "ROUND ${g.round + 1u64}", STAGE_W * 0.5, 66.0, 9u32, "#f4f1e8", 1u8, "#120c18")
+        }
+    } else {
+        text(mut c, rd.dan, STAGE_W * 0.5, 26.0, 11u32, "#f2c14e", 1u8)
+        rrect(mut c, STAGE_W * 0.5 - 26.0, 36.0, 52.0, 10.0, 4.0, "rgba(0,0,0,0.5)")
+        rrect(mut c, STAGE_W * 0.5 - 24.0, 38.0, 48.0, 6.0, 2.0, belt_color(g.rank))
+        text_outlined(mut c, "SCORE ${fmt_score(g.run_score)}", STAGE_W * 0.5, 66.0, 10u32, "#ffe9a8", 1u8, "#120c18")
+        if g.phase == Phase.Fight || g.phase == Phase.Ready || g.phase == Phase.Intro {
+            text_outlined(mut c, "ROUND ${g.round + 1u64}", STAGE_W * 0.5, 82.0, 8u32, "#f4f1e8", 1u8, "#120c18")
+        }
     }
     if g.muted {
         text(mut c, "MUTED", STAGE_W - 28.0, 68.0, 8u32, "rgba(244,241,232,0.5)", 2u8)
@@ -1261,9 +1389,15 @@ fn draw_phase_overlay(mut c: web.Canvas2d, g: Game) {
             let rd = rank_def(g.rank)
             let a = fade_in_out(g.phase_t, 2100.0)
             dim_band(mut c, 150.0, 240.0, 0.55 * a)
-            text_outlined(mut c, rd.dan, STAGE_W * 0.5, 214.0, 14u32, "#f2c14e", 1u8, "#120c18")
-            text_outlined(mut c, "VS ${rd.opponent}", STAGE_W * 0.5, 282.0, 34u32, "#f6efe0", 1u8, "#120c18")
-            text_outlined(mut c, "${style_name(rd.style)} - ${rd.stage_name}", STAGE_W * 0.5, 326.0, 10u32, "rgba(246,239,224,0.85)", 1u8, "#120c18")
+            if g.duel {
+                text_outlined(mut c, "DUEL", STAGE_W * 0.5, 204.0, 14u32, "#f2c14e", 1u8, "#120c18")
+                text_outlined(mut c, "${g.net_p_name} VS ${g.net_o_name}", STAGE_W * 0.5, 272.0, 22u32, "#f6efe0", 1u8, "#120c18")
+                text_outlined(mut c, "BEST OF 5 - FIRST TO 3 ROUNDS - NO SCORE", STAGE_W * 0.5, 318.0, 9u32, "rgba(246,239,224,0.85)", 1u8, "#120c18")
+            } else {
+                text_outlined(mut c, rd.dan, STAGE_W * 0.5, 214.0, 14u32, "#f2c14e", 1u8, "#120c18")
+                text_outlined(mut c, "VS ${rd.opponent}", STAGE_W * 0.5, 282.0, 34u32, "#f6efe0", 1u8, "#120c18")
+                text_outlined(mut c, "${style_name(rd.style)} - ${rd.stage_name}", STAGE_W * 0.5, 326.0, 10u32, "rgba(246,239,224,0.85)", 1u8, "#120c18")
+            }
         }
         .Ready => {
             let blink = 0.75 + 0.25 * std.f32.sin(g.time * 0.02)
@@ -1282,18 +1416,26 @@ fn draw_phase_overlay(mut c: web.Canvas2d, g: Game) {
         .RoundEnd => {
             let a = fade_in_out(g.phase_t, 2000.0)
             dim_band(mut c, 180.0, 176.0, 0.6 * a)
-            let msg = if g.winner == 1u8 { "YOU WIN THE ROUND" } else { "OPPONENT TAKES THE ROUND" }
-            let col = if g.winner == 1u8 { "#ffd24a" } else { "#ff8a6a" }
-            let sz: u32 = if g.winner == 1u8 { 24u32 } else { 17u32 }
+            let you = if g.duel { you_won_round(g) } else { g.winner == 1u8 }
+            let msg = if you { "YOU WIN THE ROUND" } else { "OPPONENT TAKES THE ROUND" }
+            let col = if you { "#ffd24a" } else { "#ff8a6a" }
+            let sz: u32 = if you { 24u32 } else { 17u32 }
             text_outlined(mut c, msg, STAGE_W * 0.5, 262.0, sz, col, 1u8, "#120c18")
-            if g.winner == 1u8 {
+            if g.winner == 1u8 && !g.duel {
                 text_outlined(mut c, "ROUND BONUS +${fmt_score(g.round_bonus)}", STAGE_W * 0.5, 306.0, 11u32, "#ffe9a8", 1u8, "#120c18")
             }
         }
         .MatchEnd => {
             let a = fade_in_out(g.phase_t, 2300.0)
             dim_band(mut c, 150.0, 216.0, 0.65 * a)
-            if g.match_winner == 1u8 {
+            let you = if g.duel { you_won_match(g) } else { g.match_winner == 1u8 }
+            if g.duel {
+                if you {
+                    text_outlined(mut c, "YOU TAKE THE DUEL", STAGE_W * 0.5, 240.0, 24u32, "#ffd24a", 1u8, "#120c18")
+                } else {
+                    text_outlined(mut c, "YOUR RIVAL TAKES THE DUEL", STAGE_W * 0.5, 240.0, 18u32, "#ff8a6a", 1u8, "#120c18")
+                }
+            } else if you {
                 text_outlined(mut c, "YOU WIN THE MATCH", STAGE_W * 0.5, 234.0, 24u32, "#ffd24a", 1u8, "#120c18")
                 if g.rank + 1u64 < LADDER_LEN {
                     let nr = rank_def(g.rank + 1u64)
@@ -1309,25 +1451,40 @@ fn draw_phase_overlay(mut c: web.Canvas2d, g: Game) {
         .Defeat => {
             c.fill_style("rgba(8,5,14,0.66)")
             c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
-            text_outlined(mut c, "DEFEATED", STAGE_W * 0.5, 190.0, 40u32, "#ff7a55", 1u8, "#120c18")
-            let rd = rank_def(g.rank)
-            text_outlined(mut c, "${rd.opponent} STANDS TALL", STAGE_W * 0.5, 240.0, 12u32, "#f6efe0", 1u8, "#120c18")
-            text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 296.0, 16u32, "#ffe9a8", 1u8, "#120c18")
-            if g.online && g.top_count >= TOP_MAX {
-                text_outlined(mut c, "TOP 100 CUTOFF  ${fmt_score(g.cutoff)}", STAGE_W * 0.5, 332.0, 9u32, "rgba(246,239,224,0.8)", 1u8, "#120c18")
+            if g.duel {
+                text_outlined(mut c, "DUEL LOST", STAGE_W * 0.5, 190.0, 40u32, "#ff7a55", 1u8, "#120c18")
+                text_outlined(mut c, "${my_rounds(g)} - ${their_rounds(g)}", STAGE_W * 0.5, 264.0, 30u32, "#ffe9a8", 1u8, "#120c18")
+                text_outlined(mut c, "${opp_name(g)} TAKES THE DUEL", STAGE_W * 0.5, 318.0, 11u32, "#f6efe0", 1u8, "#120c18")
+                draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 386.0, g.time)
+            } else {
+                text_outlined(mut c, "DEFEATED", STAGE_W * 0.5, 190.0, 40u32, "#ff7a55", 1u8, "#120c18")
+                let rd = rank_def(g.rank)
+                text_outlined(mut c, "${rd.opponent} STANDS TALL", STAGE_W * 0.5, 240.0, 12u32, "#f6efe0", 1u8, "#120c18")
+                text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 296.0, 16u32, "#ffe9a8", 1u8, "#120c18")
+                if g.online && g.top_count >= TOP_MAX {
+                    text_outlined(mut c, "TOP 100 CUTOFF  ${fmt_score(g.cutoff)}", STAGE_W * 0.5, 332.0, 9u32, "rgba(246,239,224,0.8)", 1u8, "#120c18")
+                }
+                draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 386.0, g.time)
             }
-            draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 386.0, g.time)
         }
         .Victory => {
             c.fill_style("rgba(8,5,14,0.68)")
             c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
-            text_outlined(mut c, "10TH DAN", STAGE_W * 0.5, 138.0, 14u32, "#f2c14e", 1u8, "#120c18")
-            text_outlined(mut c, "THE GREATEST", STAGE_W * 0.5, 200.0, 34u32, "#ffd24a", 1u8, "#120c18")
-            text_outlined(mut c, "NINJA", STAGE_W * 0.5, 258.0, 46u32, "#ffd24a", 1u8, "#120c18")
-            text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 314.0, 16u32, "#ffe9a8", 1u8, "#120c18")
-            text_outlined(mut c, "EVERY BELT HAS FALLEN TO YOU", STAGE_W * 0.5, 354.0, 10u32, "#f6efe0", 1u8, "#120c18")
-            draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 414.0, g.time)
-            text(mut c, "MADE WITH BLOOD + BLOOD-WEB", STAGE_W * 0.5, 506.0, 8u32, "rgba(246,239,224,0.55)", 1u8)
+            if g.duel {
+                text_outlined(mut c, "YOU WIN THE DUEL", STAGE_W * 0.5, 190.0, 36u32, "#ffd24a", 1u8, "#120c18")
+                text_outlined(mut c, "${my_rounds(g)} - ${their_rounds(g)}", STAGE_W * 0.5, 264.0, 30u32, "#ffe9a8", 1u8, "#120c18")
+                text_outlined(mut c, "${g.net_p_name} VS ${g.net_o_name}", STAGE_W * 0.5, 318.0, 10u32, "#f6efe0", 1u8, "#120c18")
+                text(mut c, "REAL-TIME DUEL", STAGE_W * 0.5, 354.0, 8u32, "rgba(246,239,224,0.6)", 1u8)
+                draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 386.0, g.time)
+            } else {
+                text_outlined(mut c, "10TH DAN", STAGE_W * 0.5, 138.0, 14u32, "#f2c14e", 1u8, "#120c18")
+                text_outlined(mut c, "THE GREATEST", STAGE_W * 0.5, 200.0, 34u32, "#ffd24a", 1u8, "#120c18")
+                text_outlined(mut c, "NINJA", STAGE_W * 0.5, 258.0, 46u32, "#ffd24a", 1u8, "#120c18")
+                text_outlined(mut c, "FINAL SCORE  ${fmt_score(g.final_score)}", STAGE_W * 0.5, 314.0, 16u32, "#ffe9a8", 1u8, "#120c18")
+                text_outlined(mut c, "EVERY BELT HAS FALLEN TO YOU", STAGE_W * 0.5, 354.0, 10u32, "#f6efe0", 1u8, "#120c18")
+                draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 414.0, g.time)
+                text(mut c, "MADE WITH BLOOD + BLOOD-WEB", STAGE_W * 0.5, 506.0, 8u32, "rgba(246,239,224,0.55)", 1u8)
+            }
         }
         .NameEntry => {
             c.fill_style("rgba(8,5,14,0.74)")
@@ -1348,6 +1505,15 @@ fn draw_phase_overlay(mut c: web.Canvas2d, g: Game) {
             draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 400.0, g.time)
         }
     }
+}
+
+fn draw_net_lost(mut c: web.Canvas2d, g: Game) {
+    if g.net_phase != 6u8 || !g.duel || g.net_ui != 0u8 { return }
+    c.fill_style("rgba(8,5,14,0.8)")
+    c.fill_rect(0.0, 0.0, STAGE_W, STAGE_H)
+    text_outlined(mut c, "CONNECTION LOST", STAGE_W * 0.5, 236.0, 28u32, "#ff8a6a", 1u8, "#120c18")
+    text_outlined(mut c, "YOUR RIVAL LEFT THE DUEL", STAGE_W * 0.5, 292.0, 11u32, "#f6efe0", 1u8, "#120c18")
+    draw_prompt(mut c, "PRESS ENTER OR TAP FOR THE TITLE", 380.0, g.time)
 }
 
 fn draw_vignette(mut c: web.Canvas2d) {

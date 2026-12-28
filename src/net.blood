@@ -20,24 +20,21 @@ pub fn fmt_score(n: u64) -> str {
     out
 }
 
-/// Uppercase A-Z 0-9 space _ - . only, at most 12 characters, never empty.
+pub const NAME_MAX: u64 = 12u64
+
+/// Letters and digits in any script (so æøå, ÆØÅ and other accented letters work),
+/// space, `_`, `-` and `.`; uppercased; at most 12 characters; never empty.
 pub fn sanitize_name(raw: str) -> str {
     let src = std.text.trim(raw)
-    let out = std.text.with_capacity(12u64)
+    let out = std.text.with_capacity(32u64)
     let n = 0u64
-    let i = 0u64
-    let len = src.len()
-    while i < len && n < 12u64 {
-        let b = std.text.byte(src, i)
-        let c = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
-        if (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) {
-            std.text.push_byte(mut out, c)
-            n += 1u64
-        } else if c == 32u8 || c == 95u8 || c == 45u8 || c == 46u8 {
-            std.text.push_byte(mut out, c)
+    for ch in std.text.chars(src) {
+        if n >= NAME_MAX { break }
+        let keep = std.text.is_alphanumeric(ch) || ch == 32u32 || ch == 95u32 || ch == 45u32 || ch == 46u32
+        if keep {
+            std.text.push_char(mut out, std.text.upper_char(ch))
             n += 1u64
         }
-        i += 1u64
     }
     let t = std.text.trim_end(out)
     if t.len() == 0u64 { "NINJA" } else { t }
@@ -45,20 +42,20 @@ pub fn sanitize_name(raw: str) -> str {
 
 pub fn split_by(s: str, sep: u8) -> Vec<str> {
     let parts: Vec<str> = []
-    let cur = std.text.with_capacity(16u64)
+    let cur: Vec<u8> = []
     let i = 0u64
     let len = s.len()
     while i < len {
         let b = std.text.byte(s, i)
         if b == sep {
-            parts.push(cur.clone())
-            std.text.clear(mut cur)
-        } else if b < 128u8 {
-            std.text.push_byte(mut cur, b)
+            parts.push(std.text.from_utf8_lossy(cur.view_of()))
+            cur.clear()
+        } else {
+            cur.push(b)
         }
         i += 1u64
     }
-    parts.push(cur.clone())
+    parts.push(std.text.from_utf8_lossy(cur.view_of()))
     parts
 }
 
@@ -92,7 +89,10 @@ pub fn parse_top(mut g: Game, body: str) {
 }
 
 pub fn ui_mode_of(g: Game) -> u8 {
-    if g.phase == Phase.Title { 1u8 } else if g.phase == Phase.NameEntry { 2u8 } else { 0u8 }
+    if g.net_ui == 1u8 || g.net_ui == 2u8 { 3u8 + g.net_ui }
+    else if g.phase == Phase.Title { 1u8 }
+    else if g.phase == Phase.NameEntry { 2u8 }
+    else { 0u8 }
 }
 
 pub fn result_reason_text(code: str) -> str {
@@ -105,6 +105,7 @@ pub fn result_reason_text(code: str) -> str {
 }
 
 pub fn to_title(mut g: Game, mut cmds: web.Cmds<Msg>) {
+    duel_close_all(mut g, mut cmds)
     g.phase = Phase.Title
     g.phase_t = 0.0
     g.rank = 0u64
