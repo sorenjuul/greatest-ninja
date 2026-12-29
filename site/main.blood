@@ -44,6 +44,7 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     let h = web.Head.new("The Greatest Ninja - old-school ninja fighting game")
     h.description = "The Greatest Ninja is a free old-school 2D ninja fighting game for the browser: climb from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel and chase the global top 100 high scores."
     h.canonical = canonical.clone()
+    h.viewport = "width=device-width, initial-scale=1.0, viewport-fit=cover"
     h.theme_color = "#0b0a12"
     h.color_scheme = "dark"
     h.robots = "index, follow, max-image-preview:large"
@@ -110,6 +111,7 @@ priv fn not_found_page(css_url: str) -> web.Document {
     h.description = "This page does not exist. Return to The Greatest Ninja, the free old-school ninja fighting game for the browser."
     h.robots = "noindex"
     h.stylesheet(css_url)
+    h.viewport = "width=device-width, initial-scale=1.0, viewport-fit=cover"
     h.theme_color = "#0b0a12"
     h.favicon_svg("/favicon.svg")
     let d = web.Document.from_view(move h, v)

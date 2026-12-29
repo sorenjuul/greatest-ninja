@@ -128,6 +128,7 @@ pub struct Game {
     pub result_reason: str
     pub result_score: u64
     pub ui_dirty: bool
+    pub rotate_off: bool
     pub ui_mode: u8
     pub want_submit: bool
     pub want_skip: bool
@@ -229,6 +230,7 @@ pub fn Game.new() -> Game {
         result_reason: "",
         result_score: 0u64,
         ui_dirty: true,
+        rotate_off: false,
         ui_mode: 1u8,
         want_submit: false,
         want_skip: false,
@@ -974,6 +976,7 @@ pub fn game_key_down(mut g: Game, ke: web.KeyEvent) {
     if ke.code == "KeyM" {
         g.muted = !g.muted
         web.AudioBuf.set_muted(mut g.audio, g.muted)
+        g.ui_dirty = true
         return
     }
     input_key(mut g, ke.code, true)
@@ -1011,7 +1014,7 @@ pub fn game_button(mut g: Game, which: u8, down: bool) {
 
 pub fn game_confirm(mut g: Game) {
     start_audio(mut g)
-    if g.phase == Phase.NameEntry || g.phase == Phase.Result { return }
+    if g.phase == Phase.NameEntry { return }
     g.confirm_edge = true
 }
 

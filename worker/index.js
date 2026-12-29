@@ -188,6 +188,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (url.protocol === "http:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+      const host = url.hostname === "greatest.ninja" || url.hostname === "www.greatest.ninja" || url.hostname === "www.the.greatest.ninja" ? "the.greatest.ninja" : url.hostname;
+      return Response.redirect(`https://${host}${url.pathname}${url.search}`, 301);
+    }
     if (url.hostname === "greatest.ninja" || url.hostname === "www.greatest.ninja" || url.hostname === "www.the.greatest.ninja") {
       return Response.redirect(new URL(url.pathname + url.search, "https://the.greatest.ninja").toString(), 301);
     }
@@ -900,7 +904,7 @@ function renderHighscores(payload) {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Top 100 high scores - The Greatest Ninja</title>
   <meta name="description" content="The 100 highest scores in The Greatest Ninja, the free old-school ninja fighting game for the browser. Every score was played for real and verified by server-side replay.">
   <meta name="robots" content="index, follow">
@@ -1020,6 +1024,15 @@ function renderHighscores(payload) {
       td.rank, th.col-rank { display: none; }
       td { font-size: 13px; }
     }
+    @media (max-width: 400px) {
+      body { padding: 20px 10px 40px; }
+      thead th { padding: 10px 8px; }
+      td { padding: 8px 8px; }
+      td.place { width: 38px; }
+      td.name, td.score { font-size: 9px; }
+      .btn { font-size: 9px; padding: 12px 10px; }
+      .foot { gap: 10px; }
+    }
   </style>
 </head>
 <body>
@@ -1047,7 +1060,7 @@ function renderHighscores(payload) {
       <a class="btn" href="/">PLAY THE GREATEST NINJA</a>
       <a class="btn btn--ghost" href="https://github.com/sorenjuul" target="_blank" rel="noopener">DEVELOPED BY SOREN JUUL</a>
     </footer>
-    <p class="made">The Greatest Ninja is a free old-school ninja fighting game for the browser. Every score on this board was played for real and verified by replaying the run on the server.</p>
+    <p class="made">The Greatest Ninja is a free old-school ninja fighting game for the browser.</p>
   </div>
 </body>
 </html>

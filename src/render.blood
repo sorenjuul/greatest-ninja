@@ -1326,7 +1326,7 @@ fn draw_hud(mut c: web.Canvas2d, g: Game) {
         }
     }
     if g.muted {
-        text(mut c, "MUTED", STAGE_W - 28.0, 68.0, 8u32, "rgba(244,241,232,0.5)", 2u8)
+        text(mut c, "MUTED", STAGE_W - 28.0, 90.0, 8u32, "rgba(244,241,232,0.5)", 2u8)
     }
 }
 

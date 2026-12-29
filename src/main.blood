@@ -19,6 +19,7 @@ pub enum Msg {
     DuelCopy
     DuelJoin
     DuelBack
+    RotateDismiss
 }
 
 fn touch_btn(mut v: web.View<Msg>, class: str, label: str, shown: str, which: u8) {
@@ -209,13 +210,13 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
             v.class("gn-touch")
             v.div { v =>
                 v.class("pad")
-                touch_btn(mut v, "tbtn tbtn--pad", "Move back", "<", 0u8)
+                touch_btn(mut v, "tbtn tbtn--pad tbtn--arrow tbtn--left", "Move back", "", 0u8)
                 v.div { v =>
                     v.class("pad-mid")
-                    touch_btn(mut v, "tbtn tbtn--pad", "Jump", "^", 2u8)
-                    touch_btn(mut v, "tbtn tbtn--pad", "Crouch", "v", 3u8)
+                    touch_btn(mut v, "tbtn tbtn--pad tbtn--arrow tbtn--up", "Jump", "", 2u8)
+                    touch_btn(mut v, "tbtn tbtn--pad tbtn--arrow tbtn--down", "Crouch", "", 3u8)
                 }
-                touch_btn(mut v, "tbtn tbtn--pad", "Move forward", ">", 1u8)
+                touch_btn(mut v, "tbtn tbtn--pad tbtn--arrow tbtn--right", "Move forward", "", 1u8)
             }
             v.div { v =>
                 v.class("acts")
@@ -255,6 +256,31 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
                 }
             }
         }
+        let on_title = g.phase == Phase.Title && g.net_ui == 0u8
+        v.button { v =>
+            v.type_attr("button")
+            v.id("gn-mute")
+            v.class(if g.muted { if on_title { "gn-mute gn-mute--off gn-mute--title" } else { "gn-mute gn-mute--off" } } else { if on_title { "gn-mute gn-mute--title" } else { "gn-mute" } })
+            v.aria_label(if g.muted { "Unmute sound" } else { "Mute sound" })
+            v.attr("aria-pressed", if g.muted { "true" } else { "false" })
+            v.on_click(.ToggleMute)
+            v.text(if g.muted { "SOUND OFF" } else { "SOUND ON" })
+        }
+        v.div { v =>
+            v.class(if g.rotate_off { "gn-rotate gn-rotate--off" } else { "gn-rotate" })
+            v.div { v =>
+                v.class("gn-rotate-icon")
+                v.attr("aria-hidden", "true")
+            }
+            v.div { v => v.class("gn-rotate-title"); v.text("ROTATE YOUR DEVICE") }
+            v.div { v => v.class("gn-rotate-sub"); v.text("THE GREATEST NINJA PLAYS BEST IN LANDSCAPE") }
+            v.button { v =>
+                v.type_attr("button")
+                v.class("gn-rotate-btn")
+                v.on_click(.RotateDismiss)
+                v.text("PLAY IN PORTRAIT")
+            }
+        }
     }
 }
 
@@ -283,6 +309,7 @@ pub fn on(mut g: Game, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) ->
         .ToggleMute => {
             g.muted = !g.muted
             web.AudioBuf.set_muted(mut g.audio, g.muted)
+            g.ui_dirty = true
         }
         .NameInput => {
             g.name = sanitize_name(ev.value)
@@ -310,6 +337,10 @@ pub fn on(mut g: Game, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) ->
         }
         .DuelJoin => { duel_guest_join(mut g, mut cmds) }
         .DuelBack => { to_title(mut g, mut cmds) }
+        .RotateDismiss => {
+            g.rotate_off = true
+            g.ui_dirty = true
+        }
     }
     process_wants(mut g, mut cmds)
     flush_audio(mut g, mut cmds)

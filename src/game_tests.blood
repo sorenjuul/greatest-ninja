@@ -846,3 +846,19 @@ test "combat sound helpers stay silent in headless simulations and emit otherwis
     assert pan_of(0.0) < 0.0
     assert pan_of(STAGE_W) > 0.0
 }
+
+test "a tap confirms the result screen but not the name entry" {
+    let g = Game.new()
+    g.headless = true
+    g.audio_started = true
+    let cmds = web.Cmds.new<Msg>()
+    g.phase = Phase.Result
+    game_confirm(mut g)
+    assert g.confirm_edge
+    advance(mut g, mut cmds, 40.0)
+    assert g.phase == Phase.Title
+    g.phase = Phase.NameEntry
+    g.confirm_edge = false
+    game_confirm(mut g)
+    assert !g.confirm_edge
+}

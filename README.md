@@ -128,7 +128,7 @@ Movement: `A`/`D` or `←`/`→` (hold to advance or back off), `W`/`↑` jump, 
 
 Rules of the duel: **crouching dodges high attacks, jumping clears low attacks, and a sweep beats a block.**
 
-On phones and tablets an on-screen D-pad (back/forward/jump/crouch) and three buttons (BLOCK, KICK, PUNCH) appear automatically; tapping the canvas starts and confirms. During the name entry screen a text field and SUBMIT/SKIP buttons are rendered as real DOM controls so the on-screen keyboard works on phones.
+On phones and tablets an on-screen D-pad (back/forward/jump/crouch) and three buttons (BLOCK, KICK, PUNCH) appear automatically; tapping the canvas starts and confirms. Their size scales with the viewport (44 px minimum taps), they respect notch/home-indicator safe areas, and they are translucent so fighters stay visible underneath. A `SOUND ON`/`SOUND OFF` button is always reachable on touch devices (top of menus, between the controls in a fight) and stays in sync with `M`. In portrait phones a `ROTATE YOUR DEVICE` overlay asks for landscape (with a `PLAY IN PORTRAIT` fallback). During the name entry screen a text field and SUBMIT/SKIP buttons are rendered as real DOM controls so the on-screen keyboard works on phones.
 
 Your best belt and your name are remembered in `localStorage`.
 
@@ -165,7 +165,7 @@ The vendored copy of blood-web lives in `vendor/blood-web/` (see `vendor/blood-w
 | `site/main.blood` | Static site builder (`web_build.Site`); `site/public/outage.html` is the out-of-allowance page |
 | `site/styles.css`, `site/public/` | Page CSS (including name entry, credit link, sr-only SEO text and 404 page), ninja logo favicon + apple-touch-icon, OG image (`og-image.png`), `outage.html`, Press Start 2P font |
 | `assets/icon.svg`, `assets/social-preview.png` | Repo branding: The Greatest Ninja logo and GitHub social preview image |
-| `worker/index.js` | Cloudflare Worker: `/api/*` routes, `/highscores` page, `/duel` and `/duel/<id>` (serves the island with `data-bw-state`), `Leaderboard` Durable Object for the top 100 (challenges, wasm replay verification) and the per-duel room (`/api/duel/init`, `/api/duel/ws`: hibernatable WebSocket pair, relay, `go`, `done`, wipe with `deleteAll()`, TTL alarm) |
+| `worker/index.js` | Cloudflare Worker: HTTP→HTTPS redirect, apex/www→`the.greatest.ninja` 301s, `/api/*` routes, `/highscores` page, `/duel` and `/duel/<id>` (serves the island with `data-bw-state`), `Leaderboard` Durable Object for the top 100 (challenges, wasm replay verification) and the per-duel room (`/api/duel/init`, `/api/duel/ws`: hibernatable WebSocket pair, relay, `go`, `done`, wipe with `deleteAll()`, TTL alarm) |
 | `worker/game.wasm` | Build artifact: copy of `target/greatest-ninja.wasm` imported by the Worker to verify runs |
 
 ## Build
