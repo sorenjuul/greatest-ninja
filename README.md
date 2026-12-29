@@ -6,7 +6,7 @@
 
 An old-school, one-player 2D ninja fighting game for the browser, in the spirit of *International Karate* (C64) and *Way of the Exploding Fist* (C64/Amiga) — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
 
-Live now on Cloudflare at **https://the.greatest.ninja** (apex `greatest.ninja` redirects there); the workers.dev URL **https://greatest-ninja.heyworlddk.workers.dev** stays available too — see [Deploy](#deploy).
+Live now at **https://the.greatest.ninja** (apex `greatest.ninja` redirects there) — see [Deploy](#deploy) to run your own copy.
 
 Branding: `assets/icon.svg` is The Greatest Ninja logo, `assets/social-preview.png` (1280×640) is the GitHub repository social preview image (upload it under Settings → Social preview), and the site serves the same logo as `favicon.svg`/`favicon-32.png`/`apple-touch-icon.png` plus `og-image.png` (1200×630) for link previews.
 
@@ -85,7 +85,7 @@ Because Workers Free allows 10 ms CPU per request, replay is chunked: `POST /api
 | `/highscores` | GET | HTML leaderboard page (top 100) |
 | `/outage` | GET (static asset) | The out-of-allowance page (see below) with a live countdown to 00:00 UTC; `/outage.html` redirects to it |
 | `/api/reset` | POST + header `x-admin-key` | `ok reset` — clears the board and pending challenges. Only works when the Worker secret `ADMIN_KEY` is set and matches the header; otherwise 404. (`printf '%s' KEY | npx wrangler secret put ADMIN_KEY` / `npx wrangler secret delete ADMIN_KEY`) |
-| `/api/admin/board` | POST + header `x-admin-key` | Owner moderation, same `ADMIN_KEY` gate: body `{ remove: ["NAME"], rename: [{ from: "OLD", to: "NEW" }] }` → `ok <changed>` |
+| `/api/admin/board` | POST + header `x-admin-key` | Board moderation, same `ADMIN_KEY` gate: body `{ remove: ["NAME"], rename: [{ from: "OLD", to: "NEW" }] }` → `ok <changed>` |
 
 If `/api/start` is unreachable (e.g. serving `dist/` with a plain static server), the game switches to an **OFFLINE** mode: you can still play, but runs are not submitted and no name entry is offered.
 
@@ -200,26 +200,34 @@ Everything is deployed for free on one Cloudflare Worker (`worker/index.js`) wit
 `dist/` and one Durable Object namespace (`Leaderboard`, SQLite-backed — Durable Objects are
 available on the Workers Free plan with SQLite storage). No server, database or paid plan is needed.
 
-**Current deployment** — account `sorenjuul`, Worker `greatest-ninja`, URL
-`https://greatest-ninja.heyworlddk.workers.dev`:
+The live instance runs at **https://the.greatest.ninja**. To deploy your own copy, edit
+`wrangler.jsonc`: change the Worker `name` and the `routes` to your own domain (or remove `routes`
+to serve only from your `*.workers.dev` subdomain). Then:
 
 ```sh
-npx wrangler login   # one-time browser OAuth (already done on this machine)
+npx wrangler login   # one-time browser OAuth
 sh deploy.sh         # builds if needed, then: npx wrangler deploy
 ```
 
 `wrangler.jsonc` at the repo root wires it together: `main: worker/index.js`, static `assets` from
-`dist/` with an `ASSETS` binding and `not_found_handling: 404-page`, the `LEADERBOARD` Durable Object
-binding and its `new_sqlite_classes` migration, and a `CompiledWasm` rule so the Worker can import
-`worker/game.wasm` (the same Blood wasm the browser runs). `dist/_headers` (Cloudflare format:
-immutable caching for `/assets/*`, `application/wasm`) applies automatically. Re-running
-`sh deploy.sh` ships a new version to the same URL.
+`dist/` with an `ASSETS` binding and `run_worker_first` (so the Worker handles redirects/APIs before
+static files), the `LEADERBOARD` Durable Object binding and its `new_sqlite_classes` migration, and a
+`CompiledWasm` rule so the Worker can import `worker/game.wasm` (the same Blood wasm the browser
+runs). `dist/_headers` (Cloudflare format: immutable caching for `/assets/*`, `application/wasm`)
+applies automatically. Re-running `sh deploy.sh` ships a new version to the same URL.
+
+The owner-only endpoints (`/api/reset`, `/api/admin/board`) stay disabled until you set a strong
+secret yourself — it is never stored in the repo:
+
+```sh
+printf '%s' "$(openssl rand -hex 32)" | npx wrangler secret put ADMIN_KEY
+```
 
 Free-tier budget: 100,000 requests/day, 10 ms CPU per invocation. Replay verification is chunked
 (`TICK_BATCH` ticks per request) to stay well under the CPU limit; the leaderboard lives in a single
 Durable Object (`idFromName("global")`) with a few storage reads/writes per run.
 
-**Domain: `the.greatest.ninja` + apex redirect.** `greatest.ninja` is a Cloudflare zone (Free plan) with nameservers `elias.ns.cloudflare.com` and `sandy.ns.cloudflare.com` set at Simply.com. The Worker is attached to three custom domains via `routes` in `wrangler.jsonc`: `the.greatest.ninja` (the game), plus `greatest.ninja` and `www.greatest.ninja`, which the Worker answers with a permanent `301` redirect to `https://the.greatest.ninja` (same path and query). `sh deploy.sh` ships the Worker and the custom-domain routes together; Cloudflare creates the DNS records and certificates for custom domains automatically.
+**Domain routing.** `wrangler.jsonc` attaches the Worker to three custom domains: `the.greatest.ninja` (the game) plus `greatest.ninja` and `www.greatest.ninja`, which the Worker answers with a permanent `301` redirect to `https://the.greatest.ninja` (same path and query); plain `http://` requests redirect to HTTPS as well. `sh deploy.sh` ships the Worker and the custom-domain routes together; Cloudflare creates the DNS records and certificates for custom domains automatically. To reuse this setup with your own domain, put its nameservers on Cloudflare and change the routes in `wrangler.jsonc`.
 
 ## Tests
 
@@ -228,3 +236,10 @@ blood --db target/blood-store test
 ```
 
 Covers move timings, stance/height rules (crouch vs high, jump vs low, block vs sweep), round points, the run scoring system (hits, combos, counters, knockoffs, blocks, round/bout bonuses), round/match/defeat/title flow, name-entry qualification, challenge/top/submit reply parsing, name and score formatting, duel rules (best of 5, first to 3, no score, mirrored input bytes, change-only input events, same-tick local input, prediction without attack repeats, rollback re-simulation after a mispredicted byte, freeze window), AI ladder ordering, a bot that plays and beats the white belt end to end, and a **recorded run that replays headlessly through `gn_replay_*` to the exact same final score** — the same verification the Durable Object runs.
+
+## License
+
+The game's source code in this repository is released under the [MIT License](LICENSE).
+Vendored [blood-web](vendor/blood-web) is MIT-licensed by Anomaly (see `vendor/blood-web/LICENSE`).
+The Press Start 2P font is distributed under the SIL Open Font License 1.1 (see
+`site/public/fonts/OFL.txt`).
