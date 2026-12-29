@@ -10,7 +10,7 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
         }
         v.p { v =>
             v.class("sr-only")
-            v.text("The Greatest Ninja is a free retro 2D ninja fighting game in the spirit of International Karate and Way of the Exploding Fist. Climb ten belts from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel, and chase the global top 100 high scores. Controls: A/D or arrow keys to move, W to jump, S to crouch, J to punch, K to kick, L to block.")
+            v.text("The Greatest Ninja is a free retro 2D ninja fighting game for the browser. Climb ten belts from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel, and chase the global top 100 high scores. Controls: A/D or arrow keys to move, W to jump, S to crouch, J to punch, K to kick, L to block.")
         }
         v.island_client_only<web.NoMsg>(
             web.IslandSpec { name: "game", src: wasm_url.clone(), trigger: .Load },
@@ -49,7 +49,7 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     h.color_scheme = "dark"
     h.robots = "index, follow, max-image-preview:large"
     h.meta("author", "Soren Juul")
-    h.meta("keywords", "the greatest ninja, ninja game, browser game, retro fighting game, international karate, way of the exploding fist, free online game, high score leaderboard, real-time duel, blood language")
+    h.meta("keywords", "the greatest ninja, ninja game, browser game, retro fighting game, free online game, high score leaderboard, real-time duel, blood language")
     h.favicon_svg("/favicon.svg")
     h.favicon_png("/favicon-32.png", "32x32")
     h.apple_touch_icon("/apple-touch-icon.png")
@@ -60,7 +60,7 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     h.og = web.OgMeta {
         site_name: "The Greatest Ninja",
         title: "The Greatest Ninja - old-school ninja fighting game",
-        description: "A free retro 2D ninja fighting game for the browser, in the spirit of International Karate and Way of the Exploding Fist. Ten belts, ten masters, a global top 100 and real-time duels.",
+        description: "A free retro 2D ninja fighting game for the browser. Ten belts, ten masters, a global top 100 and real-time duels.",
         url: canonical.clone(),
         image: og_image.clone(),
         image_type: "image/png",

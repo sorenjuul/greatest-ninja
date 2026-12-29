@@ -4,7 +4,7 @@
 
 **Developed by [Soren Juul](https://github.com/sorenjuul)** — [github.com/sorenjuul](https://github.com/sorenjuul) · source: [github.com/sorenjuul/greatest-ninja](https://github.com/sorenjuul/greatest-ninja)
 
-An old-school, one-player 2D ninja fighting game for the browser, in the spirit of *International Karate* (C64) and *Way of the Exploding Fist* (C64/Amiga) — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
+An old-school, one-player 2D ninja fighting game for the browser — written in [Blood](https://github.com/anomalyco/blood) on the [blood-web](https://github.com/anomalyco/blood-web) platform.
 
 Live now at **https://the.greatest.ninja** (apex `greatest.ninja` redirects there) — see [Deploy](#deploy) to run your own copy.
 
