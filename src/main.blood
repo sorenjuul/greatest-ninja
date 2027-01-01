@@ -257,14 +257,24 @@ pub fn draw(g: Game, mut v: web.View<Msg>) {
             }
         }
         let on_title = g.phase == Phase.Title && g.net_ui == 0u8
-        v.button { v =>
-            v.type_attr("button")
-            v.id("gn-mute")
-            v.class(if g.muted { if on_title { "gn-mute gn-mute--off gn-mute--title" } else { "gn-mute gn-mute--off" } } else { if on_title { "gn-mute gn-mute--title" } else { "gn-mute" } })
-            v.aria_label(if g.muted { "Unmute sound" } else { "Mute sound" })
-            v.attr("aria-pressed", if g.muted { "true" } else { "false" })
-            v.on_click(.ToggleMute)
-            v.text(if g.muted { "SOUND OFF" } else { "SOUND ON" })
+        v.div { v =>
+            v.class(if on_title { "gn-ctl gn-ctl--title" } else { "gn-ctl" })
+            v.button { v =>
+                v.type_attr("button")
+                v.id("gn-mute")
+                v.class(if g.muted { "gn-mute gn-mute--off" } else { "gn-mute" })
+                v.aria_label(if g.muted { "Unmute sound" } else { "Mute sound" })
+                v.attr("aria-pressed", if g.muted { "true" } else { "false" })
+                v.on_click(.ToggleMute)
+                v.text(if g.muted { "SOUND OFF" } else { "SOUND ON" })
+            }
+            v.button { v =>
+                v.type_attr("button")
+                v.id("gn-fs")
+                v.class("gn-fs")
+                v.aria_label("Toggle fullscreen")
+                v.text("")
+            }
         }
         v.div { v =>
             v.class(if g.rotate_off { "gn-rotate gn-rotate--off" } else { "gn-rotate" })

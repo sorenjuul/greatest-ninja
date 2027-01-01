@@ -20,6 +20,9 @@ html, body {
   color: #f4f1e8;
   overflow: hidden;
   overscroll-behavior: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .shell { position: fixed; inset: 0; }
@@ -108,13 +111,28 @@ html, body {
 
 .gn--menu .gn-touch { display: none !important; }
 
-.gn-mute {
+.gn-ctl {
   display: none;
   position: absolute;
   left: 50%;
   top: max(10px, env(safe-area-inset-top));
   transform: translateX(-50%);
   z-index: 6;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.gn-ctl > button { pointer-events: auto; }
+.gn:not(.gn--menu) .gn-ctl { top: auto; bottom: calc(2.5vh + env(safe-area-inset-bottom)); }
+.gn-ctl.gn-ctl--title {
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  bottom: auto;
+  transform: none;
+}
+
+.gn-mute {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 36px;
@@ -134,13 +152,77 @@ html, body {
 }
 .gn-mute:active { background: rgba(242, 166, 90, 0.35); }
 .gn-mute--off { color: #ff8a6a; border-color: rgba(255, 138, 106, 0.6); }
-.gn:not(.gn--menu) .gn-mute { top: auto; bottom: calc(2.5vh + env(safe-area-inset-bottom)); }
-.gn-mute.gn-mute--title {
-  top: max(12px, env(safe-area-inset-top));
-  left: max(12px, env(safe-area-inset-left));
-  right: auto;
-  bottom: auto;
-  transform: none;
+
+.gn-fs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: rgba(14, 12, 26, 0.72);
+  border: 2px solid rgba(244, 241, 232, 0.35);
+  border-radius: 10px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.gn-fs::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background:
+    linear-gradient(#f6efe0, #f6efe0) 0 0 / 6px 2px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 0 0 / 2px 6px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 100% 0 / 6px 2px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 100% 0 / 2px 6px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 0 100% / 6px 2px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 0 100% / 2px 6px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 100% 100% / 6px 2px no-repeat,
+    linear-gradient(#f6efe0, #f6efe0) 100% 100% / 2px 6px no-repeat;
+}
+.gn-fs:active { background: rgba(242, 166, 90, 0.35); }
+html.gn-is-fs .gn-fs { border-color: rgba(255, 210, 74, 0.85); }
+html.gn-standalone .gn-ctl .gn-fs { display: none; }
+
+.gn-fs-help {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px max(20px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: rgba(5, 4, 10, 0.9);
+  text-align: center;
+  font-family: "Press Start 2P", monospace;
+}
+.gn-fs-help--off { display: none; }
+.gn-fs-help-text {
+  max-width: 420px;
+  margin: 0;
+  font-size: 9px;
+  line-height: 2;
+  letter-spacing: 1px;
+  color: #f4f1e8;
+}
+.gn-fs-help-close {
+  min-height: 44px;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: #f4f1e8;
+  background: transparent;
+  border: 2px solid rgba(244, 241, 232, 0.45);
+  border-radius: 8px;
+  padding: 12px 16px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .gn-rotate {
@@ -326,7 +408,7 @@ html, body {
 
 @media (pointer: coarse), (hover: none), (max-width: 720px) {
   .gn-touch { display: flex; }
-  .gn-mute { display: inline-flex; }
+  .gn-ctl { display: flex; }
   .gn-credit { display: none; }
   .gn-duel-link { font-size: 16px; }
 }
@@ -336,7 +418,7 @@ html, body {
 }
 
 @media (orientation: portrait) and (max-width: 600px) {
-  .gn-mute, .gn:not(.gn--menu) .gn-mute {
+  .gn-ctl, .gn:not(.gn--menu) .gn-ctl {
     top: calc(max(12px, env(safe-area-inset-top)) + 42px);
     bottom: auto;
   }

@@ -44,9 +44,14 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     let h = web.Head.new("The Greatest Ninja - old-school ninja fighting game")
     h.description = "The Greatest Ninja is a free old-school 2D ninja fighting game for the browser: climb from white belt to 10th dan, fight ten martial-arts masters, challenge a friend to a real-time duel and chase the global top 100 high scores."
     h.canonical = canonical.clone()
-    h.viewport = "width=device-width, initial-scale=1.0, viewport-fit=cover"
+    h.viewport = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     h.theme_color = "#0b0a12"
     h.color_scheme = "dark"
+    h.manifest("/manifest.webmanifest")
+    h.meta("apple-mobile-web-app-capable", "yes")
+    h.meta("apple-mobile-web-app-status-bar-style", "black-translucent")
+    h.meta("apple-mobile-web-app-title", "Greatest Ninja")
+    h.meta("mobile-web-app-capable", "yes")
     h.robots = "index, follow, max-image-preview:large"
     h.meta("author", "Soren Juul")
     h.meta("keywords", "the greatest ninja, ninja game, browser game, retro fighting game, free online game, high score leaderboard, real-time duel, blood language")
@@ -57,6 +62,7 @@ priv fn home_page(css_url: str, c2d_url: str, audio_url: str, wasm_url: str, can
     h.stylesheet(css_url)
     h.module_script(c2d_url)
     h.module_script(audio_url)
+    h.module_script("/fullscreen.js?v=1")
     h.og = web.OgMeta {
         site_name: "The Greatest Ninja",
         title: "The Greatest Ninja - old-school ninja fighting game",
